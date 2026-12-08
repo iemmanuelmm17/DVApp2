@@ -119,12 +119,24 @@ abstract class Base
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'speech',
-            'timeout' => '10',
+            'timeout' => '15',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'yes',
             'hints' => 'zip code',
         ], $prompt !== '' ? $prompt : Config::script('ask_zip'));
+    }
+
+    /**
+     * ZIP outside the delivery zones: the "we don't deliver" script plus
+     * the way out - press 0 to leave (handled by the flow's zip step via
+     * the zip_no_service state flag), or enter another zip code.
+     */
+    protected static function zipNoServiceGather(array $state, string $flow, string $step, string $backLabel): string
+    {
+        return self::zipGather($state, $flow, $step,
+            Config::script('zip_not_served')
+            . ' Press 0 to go back to ' . $backLabel . ', or enter another zip code.');
     }
 
     /** Name gather (speech only). */

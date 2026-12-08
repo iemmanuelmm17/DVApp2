@@ -96,13 +96,16 @@ and direct access answers *"That option is not available right now."*
 | Update address | Change a delivery address with read-back confirmation; API warnings are read to the caller. |
 | Sign up new customer | Full signup flow (`POST /signups`), quoted total, `expected_total` guard. |
 | Terms and conditions | Read aloud (`GET /terms`). |
-| ZIP lookup | Confirms city/state via **zippopotam.us** (`https://api.zippopotam.us/us/{zip}`) — **enabled by default**, disable in the portal or change the URL in *Settings*. |
+| ZIP lookup | Confirms city/state via **zippopotam.us** (`https://api.zippopotam.us/us/{zip}`) — **enabled by default**, disable in the portal or change the URL in *Settings*. ZIPs outside the delivery zones get the editable *zip not served* script: **press 0** to go back to the menu, or enter another ZIP code. |
 
 All menus **re-ask on silence**: an empty Gather result (timeout) repeats
 the question with a short apology and never ends the call. List menus
 offer **press 0** to hear the options again. Step-to-step transitions run
 inside the same XML response, so the caller never sits in a silent gap
-between two prompts.
+between two prompts. Prompts are spoken as top-level `<Say>` **before**
+the `<Gather>` opens (the gather carries only a short cue like *"Please
+press a key now."*), so keypad presses are not lost while a long prompt
+is still speaking.
 
 The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
 as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
@@ -153,7 +156,7 @@ as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
 ## Development & testing
 
 ```
-php tools/run-tests.php       # 123 end-to-end checks (no server needed)
+php tools/run-tests.php       # 136 end-to-end checks (no server needed)
 php -S 127.0.0.1:8099 tools/mock-api.php   # dev mock of the Dee Voch API
 php -S 127.0.0.1:8080                      # the IVR + portal
 php tools/ivr-sim.php http://127.0.0.1:8080 index.php   # interactive call sim

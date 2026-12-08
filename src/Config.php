@@ -49,6 +49,7 @@ final class Config
         'account_menu' => 'To review your subscriptions, press 1. To change a delivery address, press 2. To turn automatic renewal on or off, press 3. To change the card on a subscription, press 4. To renew a subscription that has ended, press 5. To manage your saved cards, press 6. To order a new subscription, press 7. For terms and conditions, press 8. To end the call, press 9.',
         'pick_subscription' => 'Which subscription? {list}',
         'ask_zip' => 'Please say the five digit zip code.',
+        'zip_not_served' => 'We\'re sorry, we don\'t deliver to that zip code.',
         'ask_name' => 'Please say the name.',
         'ask_street' => 'Please say the street address, including the house number.',
         'ask_apt' => 'Please say the apartment or suite, or say skip if there is none.',

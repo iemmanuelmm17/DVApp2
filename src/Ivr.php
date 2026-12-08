@@ -113,13 +113,21 @@ final class Ivr
         return Router::dispatch($state, Input::none());
     }
 
-    /** Gather with an inline prompt. */
+    /** Gather with the prompt spoken before it, and a short cue inside. */
     public static function gatherPrompt(array $state, string $flow, string $step, array $gatherAttrs, string $prompt): string
     {
         $attrs = array_merge([
             'action' => self::actionUrl($state, $flow, $step),
         ], $gatherAttrs);
-        return Xml::gather($attrs, self::say($prompt));
+
+        // The prompt is a top-level <Say> and the gather only carries a
+        // short cue: some switches ignore keypad presses made while a
+        // prompt nested inside the Gather is still speaking, so the
+        // listening window should not overlap the narration.
+        $cue = ((string)($gatherAttrs['numDigits'] ?? '')) === '1'
+            ? 'Please press a key now.'
+            : 'Please go ahead.';
+        return self::say($prompt) . "\n" . Xml::gather($attrs, self::say($cue));
     }
 
     /** A single-key menu gather. */
@@ -128,7 +136,7 @@ final class Ivr
         return self::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
             'numDigits' => '1',
-            'timeout' => '8',
+            'timeout' => '20',
             'digitEndTimeout' => '2',
         ], $prompt);
     }

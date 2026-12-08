@@ -641,6 +641,68 @@ ok(!str_contains($delta, 'CHANUKAH26'), 'promo code never in logs, even with log
 Config::set('ivr.log_speech', false);
 
 /* ------------------------------------------------------------------ */
+/* S13: zip not served + prompt/gather layout for input collection     */
+/* ------------------------------------------------------------------ */
+
+scenario('ZIP not served: dedicated script + exit options');
+
+// (a) quote: unserved ZIP speaks the script and offers press 0 / another ZIP.
+$xml = entry('index', ['NmsAni' => '15550006666', 'OrigCallID' => 'call-40']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, '99999'); // ZIP outside all zones
+$texts = sim_texts($xml);
+ok(stripos($texts, 'deliver to that zip code') !== false, 'we-dont-deliver script spoken', $texts);
+ok(stripos($texts, 'Press 0 to go back to the main menu, or enter another zip code') !== false, 'press 0 / another zip options offered', $texts);
+ok(str_contains($xml, '<Gather'), 'a gather collects the next input');
+ok(str_contains($xml, 'q_zip'), 'retry gather stays on the zip step');
+
+// (b) pressing 0 leaves for the main menu.
+$next = sim_next($xml);
+$xml = step($next, '0');
+$texts = sim_texts($xml);
+ok(stripos($texts, 'goodbye') === false && stripos($texts, 'For your existing account') !== false, 'press 0 returns to the main menu', $texts);
+
+// (c) entering another ZIP works from the not-served prompt.
+$xml = entry('index', ['NmsAni' => '15550007777', 'OrigCallID' => 'call-41']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, '99999'); // not served
+$next = sim_next($xml);
+$xml = step($next, null, 'one one two one nine'); // another ZIP by speech
+$texts = sim_texts($xml);
+ok(str_contains($texts, '6 Months'), 'another zip code accepted from the not-served prompt', $texts);
+
+// (d) signup flow gets the same script and its own back label.
+$xml = entry('signup', ['NmsAni' => '15550008888', 'OrigCallID' => 'call-42']);
+$next = sim_next($xml);
+$xml = step($next, '5551234567'); // phone
+$next = sim_next($xml);
+$xml = step($next, '99999'); // ZIP outside all zones
+$texts = sim_texts($xml);
+ok(stripos($texts, 'deliver to that zip code') !== false, 'signup: we-dont-deliver script spoken', $texts);
+ok(stripos($texts, 'Press 0 to go back to the main menu') !== false, 'signup: press 0 goes to the main menu', $texts);
+$next = sim_next($xml);
+$xml = step($next, '0');
+ok(stripos(sim_texts($xml), 'For your existing account') !== false, 'signup: press 0 lands on the main menu');
+
+scenario('Prompts are spoken before the gather (input collection)');
+
+// The menu prompt must be a top-level Say BEFORE the Gather, with only a
+// short cue nested inside: some switches drop keypad presses made while
+// a nested prompt is still speaking.
+$xml = entry('index', ['NmsAni' => '15550009999', 'OrigCallID' => 'call-43']);
+$menuPos = strpos($xml, 'For your existing account');
+$gatherPos = strpos($xml, '<Gather');
+ok($menuPos !== false && $gatherPos !== false && $menuPos < $gatherPos, 'menu prompt is spoken before the gather opens', substr($xml, 0, 300));
+ok(str_contains($xml, 'Please press a key now.'), 'gather carries only a short cue', $xml);
+ok(str_contains($xml, 'input="dtmf"'), 'menu gather uses DTMF');
+$next = sim_next($xml);
+ok($next['step'] === 'menu', 'menu gather posts back to the menu');
+
+/* ------------------------------------------------------------------ */
 
 echo "\n----------------------------------------\n";
 printf("Passed: %d   Failed: %d\n", $GLOBALS['__pass'], $GLOBALS['__fail']);

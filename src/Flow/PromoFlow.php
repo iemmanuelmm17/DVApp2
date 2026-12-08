@@ -70,8 +70,18 @@ final class PromoFlow extends Base
 
         $zip = $input->isNone() ? null : Format::extractZip($input->value);
         if ($zip === null) {
+            // Press 0 leaves the "we don't deliver" loop.
+            if (Format::digits($input->value) === '0' && !empty($state['data']['zip_no_service'])) {
+                unset($state['data']['zip_no_service']);
+                Ivr::clearRetry($state, 'p_zip');
+                $return = $state['data']['promo_return'] ?? ['flow' => 'main', 'step' => 'menu'];
+                return Ivr::say('No problem.') . "\n" . Ivr::goto($state, (string)$return['flow'], (string)$return['step']);
+            }
             if (Ivr::canRetry($state, 'p_zip')) {
                 $state['step'] = 'p_zip';
+                if (!empty($state['data']['zip_no_service'])) {
+                    return self::zipNoServiceGather($state, 'promo', 'p_zip', 'the menu');
+                }
                 return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'promo', 'p_zip');
             }
             return Ivr::giveUp($state);
@@ -88,8 +98,6 @@ final class PromoFlow extends Base
 
         $return = $state['data']['promo_return'] ?? ['flow' => 'main', 'step' => 'menu'];
         $returnUrl = Ivr::actionUrl($state, (string)$return['flow'], (string)$return['step']);
-        $state['flow'] = $return['flow'];
-        $state['step'] = $return['step'];
 
         if (!$result['ok'] || !is_array($result['data'])) {
             $code = ($result['error']['code'] ?? '');
@@ -99,8 +107,21 @@ final class PromoFlow extends Base
                 $state['step'] = 'p_code';
                 return Ivr::say('I do not know that promotion code.') . "\n" . self::promoGather($state, 'promo', 'p_code');
             }
+            if ($code === 'zip_not_served') {
+                // The "we don't deliver" script + press 0 / another zip.
+                $state['flow'] = 'promo';
+                $state['step'] = 'p_zip';
+                $state['data']['zip_no_service'] = true;
+                return self::zipNoServiceGather($state, 'promo', 'p_zip', 'the menu');
+            }
+            $state['flow'] = $return['flow'];
+            $state['step'] = $return['step'];
             return Ivr::sayTo(Ivr::errorSpeech($result['error'] ?? []), $returnUrl);
         }
+        unset($state['data']['zip_no_service']);
+
+        $state['flow'] = $return['flow'];
+        $state['step'] = $return['step'];
 
         $data = $result['data'];
         $speech = self::promoSpeech($data);

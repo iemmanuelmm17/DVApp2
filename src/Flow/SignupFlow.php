@@ -150,8 +150,18 @@ final class SignupFlow extends Base
         $zip = trim($value) === '' ? null : Format::extractZip($value);
         if ($zip === null) {
             unset($state['data']['prefill_zip']);
+            // Press 0 leaves the "we don't deliver" loop.
+            if (Format::digits($value) === '0' && !empty($state['data']['zip_no_service'])) {
+                unset($state['data']['zip_no_service']);
+                Ivr::clearRetry($state, 's_zip');
+                $back = self::mode($state) === 'customer' ? ['customer', 'c_menu'] : ['main', 'menu'];
+                return Ivr::say('No problem.') . "\n" . Ivr::goto($state, $back[0], $back[1]);
+            }
             if (Ivr::canRetry($state, 's_zip')) {
                 $state['step'] = 's_zip';
+                if (!empty($state['data']['zip_no_service'])) {
+                    return self::zipNoServiceGather($state, 'signup', 's_zip', self::zipBackLabel($state));
+                }
                 return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'signup', 's_zip');
             }
             return Ivr::giveUp($state);
@@ -167,11 +177,14 @@ final class SignupFlow extends Base
         }
         if (!$zone['ok'] || !is_array($zone['data'])) {
             $state['step'] = 's_zip';
-            $msg = ($zone['error']['code'] ?? '') === 'zip_not_served'
-                ? Ivr::errorSpeech($zone['error'], 'We do not deliver to that zip code.')
-                : Ivr::errorSpeech($zone['error'] ?? []);
+            if (($zone['error']['code'] ?? '') === 'zip_not_served') {
+                $state['data']['zip_no_service'] = true;
+                return self::zipNoServiceGather($state, 'signup', 's_zip', self::zipBackLabel($state));
+            }
+            $msg = Ivr::errorSpeech($zone['error'] ?? []);
             return Ivr::say($msg) . "\n" . self::zipGather($state, 'signup', 's_zip');
         }
+        unset($state['data']['zip_no_service']);
 
         $state['data']['zip'] = $zip;
         $state['data']['zone'] = $zone['data'];
@@ -181,6 +194,12 @@ final class SignupFlow extends Base
         $state['step'] = 's_plan';
         $out .= "\n" . self::planGather($state);
         return $out;
+    }
+
+    /** Where "press 0" goes after "we don't deliver" in this flow. */
+    private static function zipBackLabel(array $state): string
+    {
+        return self::mode($state) === 'customer' ? 'the account menu' : 'the main menu';
     }
 
     /** Speak the plan list and gather a choice (safe to call again). */
@@ -829,6 +848,11 @@ final class SignupFlow extends Base
                 return self::finishToMenu($state, Ivr::say(Config::script('charge_never_completed')), $mode, true);
 
             case 'zip_not_served':
+                // The "we don't deliver" script + press 0 / another zip.
+                $state['data']['zip_no_service'] = true;
+                $state['step'] = 's_zip';
+                return self::zipNoServiceGather($state, 'signup', 's_zip', self::zipBackLabel($state));
+
             case 'plan_not_offered':
             case 'start_week_not_offered':
             case 'gift_not_offered':

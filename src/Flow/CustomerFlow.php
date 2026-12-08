@@ -681,8 +681,17 @@ final class CustomerFlow extends Base
         $state['flow'] = 'customer';
         $zip = $input->isNone() ? null : Format::extractZip($input->value);
         if ($zip === null) {
+            // Press 0 leaves the "we don't deliver" loop.
+            if (Format::digits($input->value) === '0' && !empty($state['data']['zip_no_service'])) {
+                unset($state['data']['zip_no_service']);
+                Ivr::clearRetry($state, 'c_addr_zip');
+                return Ivr::say('No problem.') . "\n" . Ivr::goto($state, 'customer', 'c_menu');
+            }
             if (Ivr::canRetry($state, 'c_addr_zip')) {
                 $state['step'] = 'c_addr_zip';
+                if (!empty($state['data']['zip_no_service'])) {
+                    return self::zipNoServiceGather($state, 'customer', 'c_addr_zip', 'the account menu');
+                }
                 return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'customer', 'c_addr_zip');
             }
             return Ivr::giveUp($state);
@@ -694,11 +703,14 @@ final class CustomerFlow extends Base
         $zone = $client->getZone($zip);
         if (!$zone['ok']) {
             $state['step'] = 'c_addr_zip';
-            $msg = ($zone['error']['code'] ?? '') === 'zip_not_served'
-                ? Ivr::errorSpeech($zone['error'], 'We do not deliver to that zip code.')
-                : Ivr::errorSpeech($zone['error'] ?? []);
+            if (($zone['error']['code'] ?? '') === 'zip_not_served') {
+                $state['data']['zip_no_service'] = true;
+                return self::zipNoServiceGather($state, 'customer', 'c_addr_zip', 'the account menu');
+            }
+            $msg = Ivr::errorSpeech($zone['error'] ?? []);
             return Ivr::say($msg) . "\n" . self::zipGather($state, 'customer', 'c_addr_zip');
         }
+        unset($state['data']['zip_no_service']);
 
         $state['data']['addr_zip'] = $zip;
         $state['data']['addr_city'] = (string)($zone['data']['city'] ?? '');

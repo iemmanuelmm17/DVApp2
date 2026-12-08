@@ -42,8 +42,17 @@ final class QuoteFlow extends Base
 
         $zip = $input->isNone() ? null : Format::extractZip($input->value);
         if ($zip === null) {
+            // Press 0 leaves the "we don't deliver" loop.
+            if (Format::digits($input->value) === '0' && !empty($state['data']['zip_no_service'])) {
+                unset($state['data']['zip_no_service']);
+                Ivr::clearRetry($state, 'q_zip');
+                return Ivr::say('No problem.') . "\n" . Ivr::goto($state, 'main', 'menu');
+            }
             if (Ivr::canRetry($state, 'q_zip')) {
                 $state['step'] = 'q_zip';
+                if (!empty($state['data']['zip_no_service'])) {
+                    return self::zipNoServiceGather($state, 'quote', 'q_zip', 'the main menu');
+                }
                 return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'quote', 'q_zip');
             }
             return Ivr::giveUp($state);
@@ -57,11 +66,14 @@ final class QuoteFlow extends Base
         }
         if (!$zone['ok'] || !is_array($zone['data'])) {
             $state['step'] = 'q_zip';
-            $msg = ($zone['error']['code'] ?? '') === 'zip_not_served'
-                ? Ivr::errorSpeech($zone['error'], 'We do not deliver to that zip code.')
-                : Ivr::errorSpeech($zone['error'] ?? []);
+            if (($zone['error']['code'] ?? '') === 'zip_not_served') {
+                $state['data']['zip_no_service'] = true;
+                return self::zipNoServiceGather($state, 'quote', 'q_zip', 'the main menu');
+            }
+            $msg = Ivr::errorSpeech($zone['error'] ?? []);
             return Ivr::say($msg) . "\n" . self::zipGather($state, 'quote', 'q_zip');
         }
+        unset($state['data']['zip_no_service']);
 
         $data = $zone['data'];
         $state['data']['quote_zone'] = $data;

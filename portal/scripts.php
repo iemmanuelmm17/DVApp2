@@ -41,7 +41,7 @@ $groups = [
     'Main menu' => ['welcome', 'opt_account', 'opt_signup', 'opt_quotes', 'opt_promos', 'opt_terms', 'opt_office', 'opt_repeat', 'goodbye'],
     'Account menu' => ['opt_review', 'opt_address', 'opt_autorenew', 'opt_changecard', 'opt_renew', 'opt_cards', 'opt_newsub', 'opt_terms_account', 'opt_endcall'],
     'Verification' => ['verify_intro', 'verify_lookup_found', 'verify_lookup_none', 'verify_ask_phone', 'verify_sending_sms', 'verify_sending_email', 'verify_code_prompt', 'verify_code_wrong', 'verify_code_expired', 'verify_pick_person', 'verify_done'],
-    'Orders and payments' => ['ask_zip', 'ask_name', 'ask_street', 'ask_apt', 'ask_promo', 'ask_card_number', 'ask_card_expiry', 'ask_card_cvv', 'ask_card_zip', 'confirm_charge', 'quote_total', 'signup_done', 'renew_done', 'card_declined', 'charge_never_completed'],
+    'Orders and payments' => ['ask_zip', 'zip_not_served', 'ask_name', 'ask_street', 'ask_apt', 'ask_promo', 'ask_card_number', 'ask_card_expiry', 'ask_card_cvv', 'ask_card_zip', 'confirm_charge', 'quote_total', 'signup_done', 'renew_done', 'card_declined', 'charge_never_completed'],
     'Account changes' => ['address_saved', 'auto_renew_on', 'auto_renew_off', 'card_saved', 'card_on_subscription', 'zip_confirm_city'],
     'System' => ['invalid_input', 'too_many_retries', 'not_available', 'rate_limited', 'system_trouble', 'transfer_office', 'terms_intro'],
 ];
