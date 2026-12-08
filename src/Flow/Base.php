@@ -1,0 +1,236 @@
+<?php
+/**
+ * Shared helpers for all call flows.
+ */
+declare(strict_types=1);
+
+namespace App\Flow;
+
+use App\Config;
+use App\Format;
+use App\Ivr;
+use App\Input;
+use App\Xml;
+use App\Zippopotam;
+
+abstract class Base
+{
+    /** Handle one step of the flow. */
+    abstract public static function handle(array &$state, Input $input): string;
+
+    /**
+     * Feature gate: when the portal dropdown is off, say so and go back
+     * to the given menu step (which re-prompts). Returns null when the
+     * feature is enabled.
+     */
+    protected static function featureGate(array &$state, string $feature, string $backFlow, string $backStep): ?string
+    {
+        if (Config::feature($feature)) {
+            return null;
+        }
+        $state['flow'] = $backFlow;
+        $state['step'] = $backStep;
+        $url = Ivr::actionUrl($state, $backFlow, $backStep);
+        return Ivr::sayTo(Config::script('not_available'), $url);
+    }
+
+    /** Speak a line, then hand control back to a menu step. */
+    protected static function sayThenMenu(string $text, array $state, string $flow, string $step): string
+    {
+        $url = Ivr::actionUrl($state, $flow, $step);
+        return Ivr::sayTo($text, $url);
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* Speech fragments                                                  */
+    /* ---------------------------------------------------------------- */
+
+    /** Brief line for one subscription in a picker: "the 1 Year plan at 12 Maple Avenue, Monsey" */
+    protected static function subBrief(array $sub): string
+    {
+        $plan = is_array($sub['plan'] ?? null) ? (string)($sub['plan']['name'] ?? 'subscription') : (string)($sub['plan'] ?? 'subscription');
+        $delivery = is_array($sub['delivery'] ?? null) ? $sub['delivery'] : [];
+        $addr = trim((string)($delivery['address_line_1'] ?? ''));
+        $city = trim((string)($delivery['city'] ?? ''));
+        $at = $addr !== '' ? ' at ' . Format::cleanStreet($addr) . ($city !== '' ? ', ' . $city : '') : '';
+        return 'the ' . $plan . ' plan' . $at;
+    }
+
+    /** Full spoken summary of a subscription (after verification). */
+    protected static function subSummary(array $sub): string
+    {
+        $plan = is_array($sub['plan'] ?? null) ? (string)($sub['plan']['name'] ?? '') : (string)($sub['plan'] ?? '');
+        $status = Format::statusSpeech($sub['status'] ?? null);
+        $parts = [];
+        $parts[] = 'Subscription number ' . Format::idSpeech($sub['id'] ?? null) . '.';
+        $parts[] = 'The ' . $plan . ' plan, ' . $status . '.';
+        if (!empty($sub['start'])) {
+            $parts[] = 'Started ' . Format::dateSpeech($sub['start']) . '.';
+        }
+        if (!empty($sub['end'])) {
+            $parts[] = $status === 'ended' ? 'Ended ' . Format::dateSpeech($sub['end']) . '.' : 'Ends ' . Format::dateSpeech($sub['end']) . '.';
+        }
+        $autoRenew = !empty($sub['auto_renew']);
+        $parts[] = 'Automatic renewal is ' . ($autoRenew ? 'on' : 'off') . '.';
+        if (!empty($sub['delivery']) && is_array($sub['delivery'])) {
+            $parts[] = 'Delivered to ' . Format::addressSpeech($sub['delivery']) . '.';
+        }
+        if (!empty($sub['card']) && is_array($sub['card'])) {
+            $parts[] = 'Paying with ' . Format::cardSpeech($sub['card']) . '.';
+        }
+        return implode(' ', $parts);
+    }
+
+    /** Spoken list of saved cards with menu numbers. */
+    protected static function cardChoices(array $cards): array
+    {
+        $out = [];
+        foreach ($cards as $i => $card) {
+            $label = 'Press ' . ($i + 1) . ' for ' . Format::cardSpeech($card);
+            if (!empty($card['expires'])) {
+                $label .= ', expiring ' . Format::expirySpeech($card['expires']);
+            }
+            if (!empty($card['expired'])) {
+                $label .= ', which has expired';
+            }
+            $out[] = $label . '.';
+        }
+        return $out;
+    }
+
+    /** Spoken list of plans from GET /zones. */
+    protected static function planChoices(array $plans): array
+    {
+        $out = [];
+        foreach ($plans as $i => $plan) {
+            $line = 'Press ' . ($i + 1) . ' for ' . $plan['name'] . ', '
+                . (int)($plan['publications'] ?? 0) . ' issues for '
+                . Format::moneySpeech($plan['price'] ?? 0);
+            if (!empty($plan['auto_renew_required'])) {
+                $line .= ' per month, and it renews automatically';
+            }
+            $out[] = $line . '.';
+        }
+        return $out;
+    }
+
+    /** ZIP gather (speech only, per input rules). */
+    protected static function zipGather(array $state, string $flow, string $step, string $prompt = ''): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'speech',
+            'timeout' => '10',
+            'language' => (string)Config::get('ivr.language', 'en-US'),
+            'smartFormat' => 'yes',
+            'numerals' => 'yes',
+            'hints' => 'zip code',
+        ], $prompt !== '' ? $prompt : Config::script('ask_zip'));
+    }
+
+    /** Name gather (speech only). */
+    protected static function nameGather(array $state, string $flow, string $step, string $prompt = ''): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'speech',
+            'timeout' => '10',
+            'language' => (string)Config::get('ivr.language', 'en-US'),
+            'smartFormat' => 'yes',
+            'numerals' => 'no',
+        ], $prompt !== '' ? $prompt : Config::script('ask_name'));
+    }
+
+    /** Street address gather (speech only). */
+    protected static function streetGather(array $state, string $flow, string $step, string $prompt = ''): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'speech',
+            'timeout' => '12',
+            'language' => (string)Config::get('ivr.language', 'en-US'),
+            'smartFormat' => 'yes',
+            'numerals' => 'yes',
+        ], $prompt !== '' ? $prompt : Config::script('ask_street'));
+    }
+
+    /** Apartment/suite gather (speech only). */
+    protected static function aptGather(array $state, string $flow, string $step): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'speech',
+            'timeout' => '10',
+            'language' => (string)Config::get('ivr.language', 'en-US'),
+            'smartFormat' => 'yes',
+            'numerals' => 'yes',
+        ], Config::script('ask_apt'));
+    }
+
+    /** Promo code gather (speech only). */
+    protected static function promoGather(array $state, string $flow, string $step): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'speech',
+            'timeout' => '10',
+            'language' => (string)Config::get('ivr.language', 'en-US'),
+            'smartFormat' => 'no',
+            'numerals' => 'no',
+        ], Config::script('ask_promo'));
+    }
+
+    /** Card number gather (DTMF - card data never uses speech or logs). */
+    protected static function cardNumberGather(array $state, string $flow, string $step): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'dtmf',
+            'numDigits' => '19',
+            'timeout' => '10',
+            'digitEndTimeout' => '3',
+        ], Config::script('ask_card_number'));
+    }
+
+    protected static function cardExpiryGather(array $state, string $flow, string $step): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'dtmf',
+            'numDigits' => '4',
+            'timeout' => '10',
+            'digitEndTimeout' => '3',
+        ], Config::script('ask_card_expiry'));
+    }
+
+    protected static function cardCvvGather(array $state, string $flow, string $step): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'dtmf',
+            'numDigits' => '4',
+            'timeout' => '10',
+            'digitEndTimeout' => '3',
+        ], Config::script('ask_card_cvv'));
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* Misc                                                              */
+    /* ---------------------------------------------------------------- */
+
+    /** Validate and speak ZIP city confirmation (zippopotam, optional). */
+    protected static function zipConfirmLine(string $zip): string
+    {
+        $line = Zippopotam::confirmSpeech($zip);
+        return $line === '' ? '' : $line . ' ';
+    }
+
+    /** The response when a phone-number field is expected (10 digits, DTMF). */
+    protected static function phoneGather(array $state, string $flow, string $step, string $prompt): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'dtmf',
+            'numDigits' => '10',
+            'timeout' => '10',
+            'digitEndTimeout' => '3',
+        ], $prompt);
+    }
+
+    /** Yes/no gather: 1 = yes, 2 = no. */
+    protected static function yesNoGather(array $state, string $flow, string $step, string $prompt): string
+    {
+        return Ivr::menuGather($state, $flow, $step, $prompt);
+    }
+}

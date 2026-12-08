@@ -1,0 +1,40 @@
+{
+  "api": {
+    "base_url": "https://dev.deevoch.com/api/phone/v1",
+    "api_key": "",
+    "timeout_seconds": 20
+  },
+  "ivr": {
+    "company_name": "Dee Voch",
+    "voice": "female",
+    "language": "en-US",
+    "office_transfer": "",
+    "caller_id_sessions": false,
+    "url_secret": "",
+    "action_base": "",
+    "max_retries": 3,
+    "log_speech": true
+  },
+  "zip_lookup": {
+    "url": "https://api.zippopotam.us/us/{zip}"
+  },
+  "features": {
+    "verification": "on",
+    "renewal": "on",
+    "add_subscription": "on",
+    "update_subscription": "on",
+    "add_card": "on",
+    "update_card": "on",
+    "auto_renew": "on",
+    "quotes": "on",
+    "promos": "on",
+    "update_address": "on",
+    "signup": "on",
+    "terms": "on",
+    "zip_lookup": "on"
+  },
+  "admin": {
+    "username": "admin",
+    "password_hash": "$2y$12$rIFgU4CJ0.b31W6EoIKSS.qaD7.G.SKH9zwhX0hOtMd1HcuU55xV6"
+  }
+}

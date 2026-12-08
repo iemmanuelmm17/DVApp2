@@ -1,0 +1,15 @@
+# Runtime data (call state, logs)
+var/
+
+# Local configuration with secrets (API keys, admin password)
+config/settings.json
+
+# Dev mock API data
+tools/mock-data.json
+
+# PHP / editor noise
+*.log
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini

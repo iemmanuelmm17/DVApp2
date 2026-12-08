@@ -1,1 +1,161 @@
-# DVApp2
+# Dee Voch Phone IVR
+
+A phone self-service application for Dee Voch subscriptions, built as a
+**NetSapiens Web Responder** in **PHP 8.5**. Callers manage their account
+by speech and keypad: verify by one-time code, review subscriptions,
+change a delivery address, turn auto-renew on or off, change or add
+cards, renew an ended subscription, get quotes, check promo codes, sign
+up as a new customer, and hear the terms and conditions.
+
+The IVR drives the [Dee Voch Phone API](https://dev.deevoch.com/api/phone/v1)
+(JSON in/out) and answers the phone switch with Web Responder XML
+(`<Response>`, `<Say>`, `<Gather>`, `<Wait>`, `<Forward>`, `<Hangup>`).
+
+```
+Caller ──▶ NetSapiens Core ──▶ this app (XML) ──▶ Dee Voch Phone API
+                ▲                    │
+                └── Digits / SpeechResult (Gather callbacks)
+```
+
+## Requirements
+
+- Windows with **PHP 8.5** (XAMPP, IIS + PHP, or `php -S`), extensions:
+  `curl`, `json`, `openssl`, `session`, `mbstring`
+- Outbound HTTPS to the Dee Voch API and (optionally) `api.zippopotam.us`
+- A NetSapiens SNAPsolution v44.1+ system with TTS + speech recognition
+  (Deepgram recommended) configured for the Web Responder user
+
+## Install (Windows)
+
+1. Copy this folder to your web root, e.g. `C:\xampp\htdocs\deevoch-ivr`.
+2. Make sure `var\` and `config\` are writable by PHP.
+3. Browse to `http://localhost/deevoch-ivr/portal/` and log in with the
+   initial credentials **admin / changeme** — change the password in
+   *Settings* immediately.
+4. In *Settings*, enter the API base URL (`https://dev.deevoch.com/api/phone/v1`)
+   and the API key Dee Voch gave you, then click **Test connection**.
+5. Configure the dial translations in NetSapiens (below).
+
+The runtime configuration lives in `config/settings.json` (created on
+first run; it is git-ignored so API keys never go into Git).
+
+## NetSapiens dial translation setup
+
+Create "To Web" dial translations pointing at these URLs — each flow can
+be called **independently**:
+
+| URL | Purpose |
+| --- | --- |
+| `https://your-host/deevoch-ivr/index.php` | Main IVR: welcome + menu (account, sign-up, quotes, promos, terms, office) |
+| `https://your-host/deevoch-ivr/signup.php` | **Sign-up flow only** — new customer signup, independent of the main menu |
+| `https://your-host/deevoch-ivr/customer.php` | **Existing customer flow only** — verification + account management |
+
+Route inbound calls through a system user (so the call leg has an owner)
+and forward to the dial translation. Optionally set a URL secret in the
+portal and append `?key=…` to the URLs so only the switch can call the
+app. If the app lives in a subfolder, relative callback URLs are used by
+default; set *Action URL base* in Settings if you need an absolute base.
+
+## Speech vs keypad input
+
+Per requirement, **speech input is used only for: street address, ZIP
+code, name, and promo code**. Everything else is DTMF: menu choices,
+phone numbers, one-time codes, card number / expiry / security code,
+yes-no confirmations.
+
+Speech gathers use Deepgram smart formatting (`smartFormat`, `numerals`)
+and the app normalises the transcripts further:
+
+- `"twelve fifty fiftieth street"` → `1250 50th Street`
+- `"one one two one nine"` → ZIP `11219`
+- `"chanukah twenty six"` → promo `CHANUKAH26`
+- `399` is spoken as *"399 dollars"*, `34.5` as *"34 dollars and 50 cents"*
+- phone numbers are spoken digit-grouped: *"7 1 8, 5 5 5, 0 1 9 9"*
+
+## Features
+
+Every feature can be switched on/off in the portal (**Features** tab,
+dropdown per feature). Disabled options disappear from the phone menus
+and direct access answers *"That option is not available right now."*
+
+| Feature | What it does |
+| --- | --- |
+| Caller verification | One-time code by **SMS first**, email fallback (e.g. landlines). Sessions cover all family members on the number. |
+| Subscription renewal | Quote → confirm exact amount + card → charge (`expected_amount`, idempotent). |
+| Add subscriptions | Order extra subscriptions/gifts for a verified customer. |
+| Update subscriptions | Review subscriptions on the account menu. |
+| Add saved cards | Save a card (no charge). |
+| Update cards | Change the card on a subscription; remove saved cards. |
+| Auto-renew | Turn automatic renewal on/off (`Monthly` always renews). |
+| Price quotes | Plans + prices + start weeks for a ZIP code. |
+| Promotion codes | Validity, discount and end date for a code. |
+| Update address | Change a delivery address with read-back confirmation; API warnings are read to the caller. |
+| Sign up new customer | Full signup flow (`POST /signups`), quoted total, `expected_total` guard. |
+| Terms and conditions | Read aloud (`GET /terms`). |
+| ZIP lookup | Confirms city/state via **zippopotam.us** (`https://api.zippopotam.us/us/{zip}`) — **enabled by default**, disable in the portal or change the URL in *Settings*. |
+
+The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
+as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
+
+## Safety and privacy rules (enforced in code)
+
+- No account details are ever spoken before the caller is verified.
+- Card numbers and security codes are **never spoken** (only type + last
+  four), **never logged**, and **never saved in the clear**: between
+  gather steps they are sealed with AES-256-GCM (`CardVault`) and are
+  scrubbed from the call state immediately after the API call.
+- One-time codes are never logged (logs are redacted).
+- A charge only happens after the caller hears the **exact amount and
+  card** and presses **1**. `expected_total` / `expected_amount` is always
+  sent, so a price change charges nothing.
+- A fresh `Idempotency-Key` (UUID) is used for every new attempt on
+  signups, new subscriptions, renew and add-card; the same key is reused
+  only to retry the same timed-out attempt. If the outcome stays unknown
+  the caller is told not to retry and the office finishes the order
+  (`charged_not_saved` handling).
+- Caller speech is treated strictly as data — flow control is keypad only,
+  so a caller cannot talk the app into skipping verification or rules.
+- Rate limits (`429`): *"One moment please"* + pause + automatic retry.
+- `DELETE /session` closes the API session when the call ends.
+
+## Development & testing
+
+```
+php tools/run-tests.php       # 86 end-to-end flow tests (no server needed)
+php -S 127.0.0.1:8099 tools/mock-api.php   # dev mock of the Dee Voch API
+php -S 127.0.0.1:8080                      # the IVR + portal
+php tools/ivr-sim.php http://127.0.0.1:8080 index.php   # interactive call sim
+php tools/make-hash.php "new-password"     # portal password hash
+```
+
+The mock API (`tools/`) is for development only — never deploy it to
+production. Test behaviour: any 6-digit code works except `000000`;
+card `4111 1111 1111 1111` succeeds on charges, everything else is
+declined (like the real dev site); `718-555-0100` acts as a landline
+(SMS fails, email fallback works). Mock data is stored in
+`tools/mock-data.json` (git-ignored).
+
+On the real dev site (`dev.deevoch.com`) all charges decline and SMS is
+not sent — ask Dee Voch for the one-time codes while testing.
+
+## Project layout
+
+```
+index.php  signup.php  customer.php   IVR entry points (separate URLs)
+step.php                               Gather/Say callback endpoint
+src/                                   IVR engine, API client, formatting
+src/Flow/                              call flows (main, signup, customer,
+                                       quote, promo, terms)
+portal/                                admin portal (login, features,
+                                       scripts, settings)
+config/settings.example.json           configuration template
+tools/                                 mock API, tests, simulator
+var/                                   call state + logs (git-ignored)
+```
+
+## Not available through the API (transfer to the office)
+
+Canceling, refunding or pausing a subscription; changing the plan or the
+delivery name of an existing subscription; paying by check or cash;
+missed or damaged issues; anything about content. The portal can set an
+*Office transfer number* so the IVR forwards those calls.
