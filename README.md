@@ -80,19 +80,25 @@ and direct access answers *"That option is not available right now."*
 
 | Feature | What it does |
 | --- | --- |
-| Caller verification | One-time code by **SMS first**, email fallback (e.g. landlines). Sessions cover all family members on the number. |
+| Caller verification | One-time code by **SMS first**, email fallback (e.g. landlines) — the code is always **sent** (`POST /verifications`) before any check. Sessions cover all family members on the number. |
 | Subscription renewal | Quote → confirm exact amount + card → charge (`expected_amount`, idempotent). |
 | Add subscriptions | Order extra subscriptions/gifts for a verified customer. |
-| Update subscriptions | Review subscriptions on the account menu. |
+| Update subscriptions | Review subscriptions on the account menu; **press 0** to hear the list again. |
 | Add saved cards | Save a card (no charge). |
 | Update cards | Change the card on a subscription; remove saved cards. |
 | Auto-renew | Turn automatic renewal on/off (`Monthly` always renews). |
-| Price quotes | Plans + prices + start weeks for a ZIP code. |
-| Promotion codes | Validity, discount and end date for a code. |
+| Price quotes | Plans + prices + start weeks for a ZIP code; **press 0** to hear the plans and prices again. |
+| Promotion codes | Validity, discount and end date for a code. Saying *skip* (or *none*) skips the check politely — those words are **never** sent to the API as a code. |
 | Update address | Change a delivery address with read-back confirmation; API warnings are read to the caller. |
 | Sign up new customer | Full signup flow (`POST /signups`), quoted total, `expected_total` guard. |
 | Terms and conditions | Read aloud (`GET /terms`). |
 | ZIP lookup | Confirms city/state via **zippopotam.us** (`https://api.zippopotam.us/us/{zip}`) — **enabled by default**, disable in the portal or change the URL in *Settings*. |
+
+All menus **re-ask on silence**: an empty Gather result (timeout) repeats
+the question with a short apology and never ends the call. List menus
+offer **press 0** to hear the options again. Step-to-step transitions run
+inside the same XML response, so the caller never sits in a silent gap
+between two prompts.
 
 The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
 as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.

@@ -349,7 +349,7 @@ final class Format
         $s = self::ordinalsToDigits($s);
         $s = preg_replace('/\s+/', ' ', $s) ?? $s;
         $s = trim($s, " \t.,");
-        if ($s === '' || preg_match('/^(skip|none|no)$/i', $s)) {
+        if ($s === '' || self::isSkip($speech)) {
             return '';
         }
         $words = explode(' ', $s);
@@ -528,6 +528,31 @@ final class Format
             $out[] = $w;
         }
         return implode(' ', $out);
+    }
+
+    /**
+     * Did the caller say "skip" / "none" / "no" (etc.) instead of giving
+     * a value? Handles punctuation and short phrases like "skip it".
+     */
+    public static function isSkip(string $speech): bool
+    {
+        $s = mb_strtolower(trim($speech));
+        $s = preg_replace('/[^\p{L}\p{N}\s]/u', ' ', $s) ?? $s;
+        $s = trim(preg_replace('/\s+/u', ' ', $s) ?? '');
+        if ($s === '') {
+            return false;
+        }
+        $whole = ['skip', 'skipping', 'skipped', 'none', 'no', 'nothing', 'without', 'nope', 'pass', 'cancel', 'next', 'nah', 'none thanks'];
+        if (in_array($s, $whole, true)) {
+            return true;
+        }
+        $phrases = ['skip', 'nothing', 'without one', 'no thanks', 'nope thanks', 'not today', 'pass on', 'i dont have', "i don't have", 'no promo', 'no code', 'no coupon'];
+        foreach ($phrases as $phrase) {
+            if (str_contains($s, $phrase)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Pull the first 10-digit US phone number out of a transcript. */

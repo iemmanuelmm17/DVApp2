@@ -101,20 +101,16 @@ final class Ivr
     }
 
     /**
-     * Transfer control to another step without speaking anything
-     * (the documented "<Gather action='...'></Gather>" form).
+     * Transfer control to another step immediately, inside the current
+     * response. The target handler runs with no input (it re-prompts).
+     * This avoids bare Gather/Say round trips that can leave callers in
+     * silence on some switches.
      */
     public static function goto(array &$state, string $flow, string $step): string
     {
         $state['flow'] = $flow;
         $state['step'] = $step;
-        return Xml::gather([
-            'input' => 'dtmf',
-            'numDigits' => '1',
-            'timeout' => '1',
-            'digitEndTimeout' => '1',
-            'action' => self::actionUrl($state, $flow, $step),
-        ]);
+        return Router::dispatch($state, Input::none());
     }
 
     /** Gather with an inline prompt. */

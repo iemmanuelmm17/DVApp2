@@ -34,6 +34,7 @@ array_map('unlink', glob(DVAPP_VAR . '/state/*.json') ?: []);
 array_map('unlink', glob(DVAPP_VAR . '/logs/*.log') ?: []);
 
 Http::setTransport(static function (string $method, string $url, array $headers, ?string $body, int $timeout): array {
+    $GLOBALS['__api'][] = $method . ' ' . $url;
     if (str_contains($url, 'zippopotam')) {
         preg_match('#(\d{5})#', $url, $m);
         $zone = MockApi::zones($m[1] ?? '');
@@ -83,6 +84,12 @@ function entry(string $name, array $params = []): string
 
 function step(array $next, ?string $digits = null, ?string $speech = null): string
 {
+    if ($next === null) {
+        ok(false, 'internal: expected a next step but the call ended');
+        echo "\n----------------------------------------\n";
+        printf("Passed: %d   Failed: %d\n", $GLOBALS['__pass'], $GLOBALS['__fail']);
+        exit(1);
+    }
     $request = [
         'flow' => $next['flow'],
         'step' => $next['step'],
@@ -135,9 +142,13 @@ $xml = step($next, null, '11219');
 $texts = sim_texts($xml);
 ok(str_contains($texts, '20 percent off'), 'promo discount spoken', $texts);
 ok(str_contains($texts, 'December 22, 2026'), 'promo end date spoken', $texts);
-ok(sim_next($xml) !== null && sim_next($xml)['step'] === 'menu', 'returns to main menu');
+ok(sim_next($xml) !== null && sim_next($xml)['step'] === 'q_menu', 'promo from a quote returns to the quote menu');
 
 $next = sim_next($xml);
+$xml = step($next, '9'); // leave the quote menu
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'menu', 'returns to main menu');
+
 $xml = step($next, '5'); // terms
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'terms and conditions'), 'terms intro', $texts);
@@ -222,8 +233,9 @@ $next = sim_next($xml);
 $xml = step($next, '7185550199');
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'already has an account'), 'explains the account exists', $texts);
+ok(str_contains($texts, 'text message'), 'code is sent before it is asked for', $texts);
 $next = sim_next($xml);
-ok($next !== null && $next['step'] === 'v_send', 'verification flow starts (sends code)');
+ok($next !== null && $next['step'] === 'v_code', 'verification flow gathers the code');
 
 /* ------------------------------------------------------------------ */
 /* S4: customer verification + review                                  */
@@ -234,15 +246,10 @@ scenario('Customer verification (family phone) + review');
 $xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-4']);
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'found an account'), 'caller id lookup found', $texts);
-$next = sim_next($xml);
-ok($next['step'] === 'v_send', 'verification send step (SMS first)');
-
-$xml = step($next); // v_send: sends the code, gathers it
-$texts = sim_texts($xml);
 ok(str_contains($texts, 'text message'), 'SMS prioritized', $texts);
 ok(str_contains($texts, '0199'), 'masked number shown', $texts);
 $next = sim_next($xml);
-ok($next['step'] === 'v_code', 'code gather shown');
+ok($next['step'] === 'v_code', 'verification sends code (POST) before gathering it', json_encode($next));
 
 $xml = step($next, '123456');
 $texts = sim_texts($xml);
@@ -260,6 +267,15 @@ ok(str_contains($texts, '1 Year plan'), 'subscription summary spoken', $texts);
 ok(str_contains($texts, 'Monsey'), 'delivery address spoken (verified caller)', $texts);
 ok(str_contains($texts, 'Mastercard card ending 4 8 6 1'), 'card last four only', $texts);
 
+$next = sim_next($xml);
+ok($next['step'] === 'c_review_menu', 'review offers repeat / back options');
+
+$xml = step($next, '0'); // hear the subscriptions again
+ok(str_contains(sim_texts($xml), '1 Year plan'), 'repeat lists the subscriptions again');
+$next = sim_next($xml);
+ok($next['step'] === 'c_review_menu', 'review menu returns after repeat');
+
+$xml = step($next, '1'); // back to the menu
 $next = sim_next($xml);
 ok($next['step'] === 'c_menu', 'back to menu');
 
@@ -451,6 +467,101 @@ $next = sim_next($xml);
 $xml = step($next, '5');
 ok(stripos(sim_texts($xml), 'not available') !== false, 'terms gated when off', sim_texts($xml));
 Config::set('features.terms', 'on');
+
+/* ------------------------------------------------------------------ */
+/* S11: live-testing regressions (2026-12-08)                          */
+/* ------------------------------------------------------------------ */
+
+scenario('Regressions: promo skip, repeat lists, re-ask on silence');
+
+// (a) Spoken "skip." for a promo must never call GET /promos/SKIP.
+$GLOBALS['__api'] = [];
+$xml = entry('index', ['NmsAni' => '17185550199', 'NmsDnis' => '18005551234', 'OrigCallID' => 'call-20']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, null, '11219'); // ZIP -> plans + q_menu
+$next = sim_next($xml);
+$xml = step($next, '2'); // promo check from the quote menu
+$next = sim_next($xml);
+$xml = step($next, null, 'skip.'); // spoken skip with punctuation
+$texts = sim_texts($xml);
+$promoCalls = array_values(array_filter($GLOBALS['__api'], static fn($u) => stripos($u, '/promos/') !== false));
+ok($promoCalls === [], 'promo skip never calls the promos API', implode(' | ', $promoCalls));
+ok($texts !== '' && stripos($texts, 'goodbye') === false, 'promo skip answered politely, call continues', $texts);
+ok(sim_next($xml) !== null, 'a next step is offered after promo skip');
+
+// (b) A second quote check in the same call must speak again (never silence).
+$next = sim_next($xml);
+$xml = step($next, '9'); // back to the main menu
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes again
+$next = sim_next($xml);
+ok(str_contains($xml, 'q_zip') || stripos(sim_texts($xml), 'zip') !== false, 'second quote asks for ZIP again');
+$xml = step($next, null, '1 1 2 1 9');
+$texts = sim_texts($xml);
+ok(str_contains($texts, '6 Months'), 'second quote lists plans again (not silent)', $texts);
+ok(str_contains($xml, 'q_menu'), 'second quote gathers a menu choice');
+
+// (c) q_menu press 0 re-reads the plans and prices.
+$next = sim_next($xml);
+$xml = step($next, '0');
+ok(str_contains(sim_texts($xml), '6 Months'), 'press 0 re-reads the plan list', sim_texts($xml));
+
+// (d) s_start_week with NO input must re-ask, never end the call.
+$xml = entry('signup', ['NmsAni' => '15550001111', 'OrigCallID' => 'call-21']);
+$next = sim_next($xml);
+$xml = step($next, '5551234567'); // phone (not an existing customer)
+$next = sim_next($xml);
+$xml = step($next, null, '11219'); // ZIP -> plan list
+$next = sim_next($xml);
+$xml = step($next, '1'); // first plan -> start week question
+$next = sim_next($xml);
+ok($next['step'] === 's_start_week', 'start week gather shown');
+$xml = step($next); // NO input at all
+$texts = sim_texts($xml);
+ok(stripos($texts, 'first available start week') !== false, 'empty input at start week re-asks the question', $texts);
+ok(stripos($texts, 'goodbye') === false && !str_contains($xml, '<Hangup'), 'empty input at start week never ends the call', $texts);
+ok(str_contains($xml, 's_start_week'), 'start week gather offered again');
+
+// (e) press 0 repeats the start week options.
+$next = sim_next($xml);
+$xml = step($next, '0');
+ok(stripos(sim_texts($xml), 'first available start week') !== false, 'press 0 re-reads the start week options', sim_texts($xml));
+
+// (f) press 2 shows start weeks; empty input there re-asks; press 0 re-lists.
+$next = sim_next($xml);
+$xml = step($next, '2');
+$next = sim_next($xml);
+ok($next['step'] === 's_start_pick', 'start week list shown');
+$xml = step($next); // NO input
+ok(stripos(sim_texts($xml), 'Press 1 for') !== false, 'empty input on start week list re-asks', sim_texts($xml));
+ok(str_contains($xml, 's_start_pick'), 'start week list gather offered again');
+$next = sim_next($xml);
+$xml = step($next, '0');
+ok(stripos(sim_texts($xml), 'Press 1 for') !== false, 'press 0 re-lists the start weeks', sim_texts($xml));
+
+// (g) c_pick press 0 re-lists the subscriptions.
+$xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-22']);
+$next = sim_next($xml); // v_code (code already sent in-process)
+$xml = step($next, '123456'); // verify
+$next = sim_next($xml);
+$xml = step($next, '1'); // pick Yossi
+$next = sim_next($xml);
+$xml = step($next, '2'); // change delivery address -> subscription picker
+$next = sim_next($xml);
+$xml = step($next, '0'); // hear the list again
+ok(stripos(sim_texts($xml), 'Press 1 for') !== false, 'press 0 re-lists the subscriptions', sim_texts($xml));
+
+// (h) quote -> signup carries the ZIP without asking again.
+$xml = entry('quote', ['NmsAni' => '15550002222', 'OrigCallID' => 'call-23']);
+$next = sim_next($xml);
+$xml = step($next, null, '10001');
+$next = sim_next($xml);
+$xml = step($next, '1'); // sign up now (prefilled ZIP)
+$texts = sim_texts($xml);
+ok(stripos($texts, 'five digit zip') === false, 'signup from quote does not re-ask the ZIP', $texts);
+ok(stripos($texts, 'phone number') !== false, 'signup from quote asks for the phone number first', $texts);
 
 /* ------------------------------------------------------------------ */
 

@@ -49,6 +49,7 @@ final class CustomerFlow extends Base
             'v_pick' => self::vPick($state, $input),
             'c_menu' => self::cMenu($state, $input),
             'c_review' => self::cReview($state),
+            'c_review_menu' => self::cReviewMenu($state, $input),
             'c_pick' => self::cPick($state, $input),
             'c_addr_zip' => self::addrZip($state, $input),
             'c_addr_street' => self::addrStreet($state, $input),
@@ -202,6 +203,12 @@ final class CustomerFlow extends Base
         $state['step'] = 'v_code';
 
         $phone = (string)($state['verify']['phone'] ?? '');
+        if ($phone === '') {
+            // Never try to send or check a code without knowing who to
+            // verify: go back and ask for the phone number first.
+            $state['step'] = 'v_start';
+            return Ivr::goto($state, 'customer', 'v_start');
+        }
         $client = Ivr::client($state);
 
         // Prioritize SMS.
@@ -269,6 +276,14 @@ final class CustomerFlow extends Base
         $state['flow'] = 'customer';
         $code = $input->isNone() ? '' : Format::digits($input->value);
 
+        // Always POST /verifications (send the code) before any check:
+        // without a verification_id there is nothing to check.
+        $verificationId = (string)($state['verify']['verification_id'] ?? '');
+        if ($verificationId === '') {
+            $state['step'] = 'v_send';
+            return Ivr::goto($state, 'customer', 'v_send');
+        }
+
         if (strlen($code) !== 6) {
             if (Ivr::canRetry($state, 'v_code')) {
                 $state['step'] = 'v_code';
@@ -284,7 +299,7 @@ final class CustomerFlow extends Base
         Ivr::clearRetry($state, 'v_code');
 
         $client = Ivr::client($state);
-        $result = $client->checkVerification((string)$state['verify']['verification_id'], $code);
+        $result = $client->checkVerification($verificationId, $code);
 
         if (isset($result['error']['code']) && $result['error']['code'] === 'too_many_requests') {
             return Ivr::rateLimitedRetry($state, 'customer', 'v_code');
@@ -305,7 +320,8 @@ final class CustomerFlow extends Base
                 'digitEndTimeout' => '3',
             ], Config::script('verify_code_prompt'));
         }
-        if ($errCode === 'code_expired') {
+        if (in_array($errCode, ['code_expired', 'not_found', 'invalid_input', 'customer_not_found'], true)) {
+            // Send a fresh code first (POST /verifications), then gather it.
             $state['step'] = 'v_send';
             return Ivr::say(Config::script('verify_code_expired')) . "\n" . Ivr::goto($state, 'customer', 'v_send');
         }
@@ -374,8 +390,9 @@ final class CustomerFlow extends Base
 
         if (empty($state['customer_id']) || empty($state['dv_session'])) {
             // Session lost - verify again (never expose data unverified).
-            $state['step'] = 'v_start';
-            return Ivr::sayTo('I need to verify who is calling again.', Ivr::actionUrl($state, 'customer', 'v_start'));
+            // Continue into the verification prompt in-process.
+            return Ivr::say('I need to verify who is calling again.')
+                . "\n" . Ivr::goto($state, 'customer', 'v_start');
         }
 
         if ($input->isNone()) {
@@ -518,7 +535,30 @@ final class CustomerFlow extends Base
         foreach ($subs as $sub) {
             $out .= "\n" . Ivr::say(self::subSummary($sub));
         }
-        return $out . "\n" . Ivr::goto($state, 'customer', 'c_menu');
+        $state['step'] = 'c_review_menu';
+        return $out . "\n" . Ivr::menuGather($state, 'customer', 'c_review_menu',
+            'Press 0 to hear your subscriptions again. Press 1 to return to the menu.');
+    }
+
+    private static function cReviewMenu(array &$state, Input $input): string
+    {
+        $state['flow'] = 'customer';
+        $digit = $input->isNone() ? '' : substr($input->value, -1);
+
+        if ($digit === '0') {
+            Ivr::clearRetry($state, 'c_review_menu');
+            return Ivr::jump($state, 'customer', 'c_review');
+        }
+        if ($digit === '' || $digit === '1') {
+            Ivr::clearRetry($state, 'c_review_menu');
+            return Ivr::goto($state, 'customer', 'c_menu');
+        }
+        if (Ivr::canRetry($state, 'c_review_menu')) {
+            $state['step'] = 'c_review_menu';
+            return Ivr::say(Config::script('invalid_input')) . "\n" . Ivr::menuGather($state, 'customer', 'c_review_menu',
+                'Press 0 to hear your subscriptions again. Press 1 to return to the menu.');
+        }
+        return Ivr::giveUp($state);
     }
 
     /* ================================================================ */
@@ -569,6 +609,7 @@ final class CustomerFlow extends Base
         foreach (array_slice($subs, 0, 9) as $i => $sub) {
             $lines[] = 'Press ' . ($i + 1) . ' for ' . self::subBrief($sub) . '.';
         }
+        $lines[] = 'Press 0 to hear the list again.';
         return Ivr::menuGather($state, 'customer', 'c_pick', implode(' ', $lines));
     }
 
@@ -580,6 +621,12 @@ final class CustomerFlow extends Base
         $digit = $input->isNone() ? '' : substr($input->value, -1);
         $index = (int)$digit - 1;
 
+        if ($digit === '0') {
+            // Hear the available subscriptions again.
+            Ivr::clearRetry($state, 'c_pick');
+            $state['step'] = 'c_pick';
+            return self::startPick($state, $purpose);
+        }
         if ($digit === '' || !isset($list[$index])) {
             if (Ivr::canRetry($state, 'c_pick')) {
                 $state['step'] = 'c_pick';

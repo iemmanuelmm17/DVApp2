@@ -40,8 +40,17 @@ final class PromoFlow extends Base
     {
         $state['flow'] = 'promo';
 
-        $code = $input->isNone() ? null : Format::extractPromo($input->value);
-        if ($code === null || strlen($code) < 2) {
+        // "Skip" / "none" / "no code": leave the promo check politely and
+        // never send those words to the API as a code.
+        if ($input->isNone() || Format::isSkip($input->value)) {
+            Ivr::clearRetry($state, 'p_code');
+            $return = $state['data']['promo_return'] ?? ['flow' => 'main', 'step' => 'menu'];
+            return Ivr::say('No problem.') . "\n" . Ivr::goto($state, (string)$return['flow'], (string)$return['step']);
+        }
+
+        $code = Format::extractPromo($input->value);
+        $skipCodes = ['SKIP', 'NONE', 'NO', 'NOTHING', 'WITHOUT', 'PASS', 'CANCEL'];
+        if ($code === null || strlen($code) < 2 || in_array($code, $skipCodes, true)) {
             if (Ivr::canRetry($state, 'p_code')) {
                 $state['step'] = 'p_code';
                 return Ivr::say(Config::script('invalid_input')) . "\n" . self::promoGather($state, 'promo', 'p_code');

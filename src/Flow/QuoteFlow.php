@@ -67,7 +67,16 @@ final class QuoteFlow extends Base
         $state['data']['quote_zone'] = $data;
 
         $out = Ivr::say(self::zipConfirmLine($zip));
-        $out .= "\n" . Ivr::say('In the ' . (string)($data['zone']['name'] ?? 'your') . ' delivery area:');
+        $state['step'] = 'q_menu';
+        $out .= "\n" . self::readZone($state);
+        return $out;
+    }
+
+    /** Speak the plans/prices of the stored zone and gather the next choice. */
+    private static function readZone(array $state): string
+    {
+        $data = $state['data']['quote_zone'] ?? [];
+        $out = Ivr::say('In the ' . (string)($data['zone']['name'] ?? 'your') . ' delivery area:');
         foreach (self::planChoices($data['plans'] ?? []) as $line) {
             $out .= "\n" . Ivr::say($line);
         }
@@ -76,7 +85,6 @@ final class QuoteFlow extends Base
             $out .= "\n" . Ivr::say('The first available start week is ' . Format::dateSpeech($firstWeek) . '.');
         }
 
-        $state['step'] = 'q_menu';
         $options = [];
         if (Config::feature('signup')) {
             $options[] = 'To sign up now, press 1.';
@@ -84,6 +92,7 @@ final class QuoteFlow extends Base
         if (Config::feature('promos')) {
             $options[] = 'To check a promotion code, press 2.';
         }
+        $options[] = 'Press 0 to hear the plans and prices again.';
         $options[] = 'To return to the main menu, press 9.';
         $out .= "\n" . Ivr::menuGather($state, 'quote', 'q_menu', implode(' ', $options));
         return $out;
@@ -95,7 +104,7 @@ final class QuoteFlow extends Base
 
         if ($input->isNone()) {
             $state['step'] = 'q_menu';
-            return Ivr::menuGather($state, 'quote', 'q_menu', 'To return to the main menu, press 9.');
+            return Ivr::menuGather($state, 'quote', 'q_menu', 'Press 0 to hear the plans and prices again. To return to the main menu, press 9.');
         }
 
         $digit = substr($input->value, -1);
@@ -111,9 +120,16 @@ final class QuoteFlow extends Base
             case '2':
                 if (Config::feature('promos')) {
                     Ivr::clearRetry($state, 'q_menu');
+                    // Remember where the promo check came from so "skip"
+                    // returns here instead of the main menu.
+                    $state['data']['promo_return'] = ['flow' => 'quote', 'step' => 'q_menu'];
                     return Ivr::jump($state, 'promo', 'p_start');
                 }
                 return self::invalid($state);
+            case '0':
+                Ivr::clearRetry($state, 'q_menu');
+                $state['step'] = 'q_menu';
+                return self::readZone($state);
             case '9':
                 Ivr::clearRetry($state, 'q_menu');
                 return Ivr::jump($state, 'main', 'menu');

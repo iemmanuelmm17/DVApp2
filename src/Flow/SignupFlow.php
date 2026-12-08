@@ -120,11 +120,12 @@ final class SignupFlow extends Base
         $isCustomer = !empty($lookup['data']['is_customer']);
         if ($isCustomer) {
             // Never change an existing account from the signup flow -
-            // verify the caller instead.
+            // verify the caller instead. Send the code right away
+            // (POST /verifications) and gather it in the same response.
             $state['verify']['phone'] = $phone;
             $state['verify']['from_signup'] = true;
-            return Ivr::sayTo('That phone number already has an account. I need to verify who is calling first.',
-                Ivr::actionUrl($state, 'customer', 'v_send'));
+            return Ivr::say('That phone number already has an account. I need to verify who is calling first.')
+                . "\n" . Ivr::goto($state, 'customer', 'v_send');
         }
 
         $state['data']['phone'] = $phone;
@@ -139,7 +140,12 @@ final class SignupFlow extends Base
     {
         $state['flow'] = 'signup';
 
-        $zip = $input->isNone() ? null : Format::extractZip($input->value);
+        $value = $input->isNone() ? '' : $input->value;
+        if (trim($value) === '' && !empty($state['data']['prefill_zip'])) {
+            // Arrived from a quote with the ZIP already chosen - use it.
+            $value = (string)$state['data']['prefill_zip'];
+        }
+        $zip = trim($value) === '' ? null : Format::extractZip($value);
         if ($zip === null) {
             unset($state['data']['prefill_zip']);
             if (Ivr::canRetry($state, 's_zip')) {
@@ -170,13 +176,21 @@ final class SignupFlow extends Base
 
         $out = Ivr::say(self::zipConfirmLine($zip));
         $out .= "\n" . Ivr::say('In the ' . (string)($zone['data']['zone']['name'] ?? 'your') . ' delivery area, the plans are:');
-        foreach (self::planChoices($zone['data']['plans'] ?? []) as $line) {
-            $out .= "\n" . Ivr::say($line);
-        }
-
-        $count = count($zone['data']['plans'] ?? []);
         $state['step'] = 's_plan';
-        $out .= "\n" . Ivr::menuGather($state, 'signup', 's_plan', 'Which plan would you like? Press the number of the plan.');
+        $out .= "\n" . self::planGather($state);
+        return $out;
+    }
+
+    /** Speak the plan list and gather a choice (safe to call again). */
+    private static function planGather(array $state): string
+    {
+        $plans = $state['data']['zone']['plans'] ?? [];
+        $out = '';
+        foreach (self::planChoices($plans) as $line) {
+            $out .= ($out === '' ? '' : "\n") . Ivr::say($line);
+        }
+        $out .= "\n" . Ivr::menuGather($state, 'signup', 's_plan',
+            'Press the number of the plan. Press 0 to hear the plans again.');
         return $out;
     }
 
@@ -187,27 +201,24 @@ final class SignupFlow extends Base
         $digit = $input->isNone() ? '' : substr($input->value, -1);
         $index = (int)$digit - 1;
 
-        if ($digit === '' || !isset($plans[$index])) {
-            if (Ivr::canRetry($state, 's_plan')) {
-                $state['step'] = 's_plan';
-                $out = Ivr::say(Config::script('invalid_input'));
-                foreach (self::planChoices($plans) as $line) {
-                    $out .= "\n" . Ivr::say($line);
-                }
-                $out .= "\n" . Ivr::menuGather($state, 'signup', 's_plan', 'Press the number of the plan.');
-                return $out;
-            }
-            return Ivr::giveUp($state);
+        if ($digit === '0') {
+            Ivr::clearRetry($state, 's_plan');
+            $state['step'] = 's_plan';
+            return self::planGather($state);
         }
-        Ivr::clearRetry($state, 's_plan');
+        if ($digit !== '' && isset($plans[$index])) {
+            Ivr::clearRetry($state, 's_plan');
+            $state['data']['plan'] = $plans[$index];
 
-        $state['data']['plan'] = $plans[$index];
+            $state['step'] = 's_start_week';
+            return self::startWeekGather($state);
+        }
 
-        $state['step'] = 's_start_week';
-        $first = (string)($state['data']['zone']['first_start_week'] ?? '');
-        $prompt = 'The first available start week is ' . Format::dateSpeech($first)
-            . '. Press 1 to start then. Press 2 to hear other start weeks.';
-        return Ivr::menuGather($state, 'signup', 's_start_week', $prompt);
+        if (Ivr::canRetry($state, 's_plan')) {
+            $state['step'] = 's_plan';
+            return Ivr::say(Config::script('invalid_input')) . "\n" . self::planGather($state);
+        }
+        return Ivr::giveUp($state);
     }
 
     private static function startWeek(array &$state, Input $input): string
@@ -224,16 +235,18 @@ final class SignupFlow extends Base
         if ($digit === '2' && count($weeks) > 1) {
             Ivr::clearRetry($state, 's_start_week');
             $state['step'] = 's_start_pick';
-            $list = [];
-            foreach (array_slice($weeks, 0, 8) as $i => $week) {
-                $list[] = 'Press ' . ($i + 1) . ' for ' . Format::dateSpeech((string)($week['date'] ?? '')) . '.';
-            }
-            return Ivr::menuGather($state, 'signup', 's_start_pick', implode(' ', $list));
+            return self::startPickPrompt($state);
+        }
+        if ($digit === '0') {
+            // Hear the options again.
+            Ivr::clearRetry($state, 's_start_week');
+            $state['step'] = 's_start_week';
+            return self::startWeekGather($state);
         }
 
         if (Ivr::canRetry($state, 's_start_week')) {
             $state['step'] = 's_start_week';
-            return Ivr::say(Config::script('invalid_input')) . "\n" . self::startWeekPrompt($state);
+            return Ivr::say(Config::script('invalid_input')) . "\n" . self::startWeekGather($state);
         }
         return Ivr::giveUp($state);
     }
@@ -245,23 +258,47 @@ final class SignupFlow extends Base
         $digit = $input->isNone() ? '' : substr($input->value, -1);
         $index = (int)$digit - 1;
 
-        if ($digit === '' || !isset($weeks[$index])) {
-            if (Ivr::canRetry($state, 's_start_pick')) {
-                $state['step'] = 's_start_pick';
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::startWeekPrompt($state);
-            }
-            return Ivr::giveUp($state);
+        if ($digit === '0') {
+            Ivr::clearRetry($state, 's_start_pick');
+            $state['step'] = 's_start_pick';
+            return self::startPickPrompt($state);
         }
-        Ivr::clearRetry($state, 's_start_pick');
-        $state['data']['start'] = (string)($weeks[$index]['date'] ?? '');
-        return self::afterStart($state);
+        if ($digit !== '' && isset($weeks[$index])) {
+            Ivr::clearRetry($state, 's_start_pick');
+            $state['data']['start'] = (string)($weeks[$index]['date'] ?? '');
+            return self::afterStart($state);
+        }
+
+        if (Ivr::canRetry($state, 's_start_pick')) {
+            $state['step'] = 's_start_pick';
+            return Ivr::say(Config::script('invalid_input')) . "\n" . self::startPickPrompt($state);
+        }
+        return Ivr::giveUp($state);
+    }
+
+    /** Gather for the two-option start-week question (always re-prompts). */
+    private static function startWeekGather(array $state): string
+    {
+        return Ivr::menuGather($state, 'signup', 's_start_week', self::startWeekPrompt($state));
     }
 
     private static function startWeekPrompt(array $state): string
     {
         $first = (string)($state['data']['zone']['first_start_week'] ?? '');
         return 'The first available start week is ' . Format::dateSpeech($first)
-            . '. Press 1 to start then. Press 2 to hear other start weeks.';
+            . '. Press 1 to start then. Press 2 to hear other start weeks. Press 0 to hear these options again.';
+    }
+
+    /** Gather listing the available start weeks (always re-prompts). */
+    private static function startPickPrompt(array $state): string
+    {
+        $weeks = $state['data']['zone']['start_weeks'] ?? [];
+        $list = [];
+        foreach (array_slice($weeks, 0, 8) as $i => $week) {
+            $list[] = 'Press ' . ($i + 1) . ' for ' . Format::dateSpeech((string)($week['date'] ?? '')) . '.';
+        }
+        $list[] = 'Press 0 to hear the start weeks again.';
+        return Ivr::menuGather($state, 'signup', 's_start_pick', implode(' ', $list));
     }
 
     private static function afterStart(array &$state): string
@@ -361,14 +398,14 @@ final class SignupFlow extends Base
     {
         $state['flow'] = 'signup';
         $raw = trim($input->value);
-        if ($input->isNone() || preg_match('/^(skip|none|no|nothing|without)$/i', $raw)) {
+        if ($input->isNone() || Format::isSkip($raw)) {
             Ivr::clearRetry($state, 's_promo');
             $state['data']['promo_code'] = null;
             return Ivr::jump($state, 'signup', 's_quote');
         }
 
         $code = Format::extractPromo($raw);
-        if ($code === null || strlen($code) < 2) {
+        if ($code === null || strlen($code) < 2 || in_array($code, ['SKIP', 'NONE', 'NO', 'NOTHING', 'WITHOUT', 'PASS', 'CANCEL'], true)) {
             if (Ivr::canRetry($state, 's_promo')) {
                 $state['step'] = 's_promo';
                 return Ivr::say(Config::script('invalid_input')) . "\n" . self::promoGather($state, 'signup', 's_promo');
@@ -847,10 +884,12 @@ final class SignupFlow extends Base
 
             case 'customer_exists':
                 // Never merge accounts from signup - verify first.
+                // Send the code right away (POST /verifications) and
+                // gather it in the same response.
                 $state['verify']['phone'] = (string)($state['data']['phone'] ?? '');
                 $state['verify']['from_signup'] = true;
-                return Ivr::sayTo('That phone number already has an account. I need to verify who is calling first.',
-                    Ivr::actionUrl($state, 'customer', 'v_send'));
+                return Ivr::say('That phone number already has an account. I need to verify who is calling first.')
+                    . "\n" . Ivr::goto($state, 'customer', 'v_send');
 
             case 'price_changed':
                 $newQuote = $error['quote'] ?? null;

@@ -74,6 +74,7 @@ final class MainFlow extends Base
                     return $gate;
                 }
                 Ivr::clearRetry($state, 'menu');
+                $state['data']['promo_return'] = ['flow' => 'main', 'step' => 'menu'];
                 return Ivr::jump($state, 'promo', 'p_start');
 
             case '5':
