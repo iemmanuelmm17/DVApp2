@@ -28,6 +28,10 @@ Caller ──▶ NetSapiens Core ──▶ this app (XML) ──▶ Dee Voch Pho
 ## Install (Windows)
 
 1. Copy this folder to your web root, e.g. `C:\xampp\htdocs\deevoch-ivr`.
+   Keep the included `.htaccess` (Apache) and `web.config` (IIS) files —
+   they (and the deny files inside `config\`, `var\`, `src\`, `tools\`)
+   stop the web server from serving code, configuration, call state or
+   logs. Never deploy `tools\` or `.git` to production.
 2. Make sure `var\` and `config\` are writable by PHP.
 3. Browse to `http://localhost/deevoch-ivr/portal/` and log in with the
    initial credentials **admin / changeme** — change the password in
@@ -124,10 +128,32 @@ as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
 - Rate limits (`429`): *"One moment please"* + pause + automatic retry.
 - `DELETE /session` closes the API session when the call ends.
 
+## Security hardening
+
+- **Web server files**: `.htaccess` (Apache) and `web.config` (IIS) deny
+  access to `config/`, `var/`, `src/`, `tools/`, dotfiles (`.git` etc.)
+  and data/doc/backup files (`*.json`, `*.log`, `*.md`, …), disable
+  directory listings and send `X-Content-Type-Options`, `Referrer-Policy`
+  and `X-Robots-Tag` headers. The deny files inside `config/`, `var/`,
+  `src/` and `tools/` double up per directory.
+- **Speech transcripts are PII** (names, addresses). Logging them is
+  **off by default**; the portal toggle *Log speech transcripts* turns it
+  on for troubleshooting. With it off, no speech text reaches `var/logs/`.
+- **API paths are always logged masked** — query strings, ZIP path
+  segments and promo codes become placeholders (`/zones/{zip}`,
+  `/promos/{code}`), so speech-derived values never appear in logs even
+  with transcript logging on. DTMF values are never logged at all (they
+  can carry card numbers).
+- Logs are passed through a redaction pass that strips card numbers,
+  security codes, one-time codes, API keys and session tokens — always.
+- Card collection is shared between all flows (`src/Flow/CardEntry.php`):
+  keypad only, each field sealed into the `CardVault` immediately,
+  spoken back only as *type + last four*.
+
 ## Development & testing
 
 ```
-php tools/run-tests.php       # 86 end-to-end flow tests (no server needed)
+php tools/run-tests.php       # 123 end-to-end checks (no server needed)
 php -S 127.0.0.1:8099 tools/mock-api.php   # dev mock of the Dee Voch API
 php -S 127.0.0.1:8080                      # the IVR + portal
 php tools/ivr-sim.php http://127.0.0.1:8080 index.php   # interactive call sim
@@ -147,16 +173,19 @@ not sent — ask Dee Voch for the one-time codes while testing.
 ## Project layout
 
 ```
+.htaccess  web.config             web server hardening (Apache / IIS)
 index.php  signup.php  customer.php   IVR entry points (separate URLs)
 step.php                               Gather/Say callback endpoint
 src/                                   IVR engine, API client, formatting
 src/Flow/                              call flows (main, signup, customer,
-                                       quote, promo, terms)
+                                       quote, promo, terms) + shared
+                                       card collection (CardEntry)
 portal/                                admin portal (login, features,
                                        scripts, settings)
 config/settings.example.json           configuration template
 tools/                                 mock API, tests, simulator
-var/                                   call state + logs (git-ignored)
+var/                                   call state + logs (git-ignored;
+                                       web access denied)
 ```
 
 ## Not available through the API (transfer to the office)

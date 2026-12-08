@@ -38,6 +38,8 @@ use App\Xml;
 
 final class CustomerFlow extends Base
 {
+    use CardEntry;
+
     public static function handle(array &$state, Input $input): string
     {
         $step = (string)($state['step'] ?? 'v_start');
@@ -936,115 +938,35 @@ final class CustomerFlow extends Base
     private static function cardNum(array &$state, Input $input): string
     {
         $state['flow'] = 'customer';
-        $number = $input->isNone() ? null : Format::extractCardNumber($input->value);
-        if ($number === null) {
-            if (Ivr::canRetry($state, 'c_card_num')) {
-                $state['step'] = 'c_card_num';
-                return Ivr::say('That card number was not complete. Please enter it again using the keypad.') . "\n"
-                    . self::cardNumberGather($state, 'customer', 'c_card_num');
-            }
-            return Ivr::giveUp($state);
-        }
-        Ivr::clearRetry($state, 'c_card_num');
-        $state['data']['card_blob'] = CardVault::seal(['number' => $number]);
-
-        $state['step'] = 'c_card_exp';
-        return self::cardExpiryGather($state, 'customer', 'c_card_exp');
+        return self::collectCardNumber($state, $input, 'customer', 'c_card', 'c_card_exp');
     }
 
     private static function cardExp(array &$state, Input $input): string
     {
         $state['flow'] = 'customer';
-        $digits = $input->isNone() ? '' : Format::digits($input->value);
-        $mm = (int)substr($digits, 0, 2);
-        $yy = (int)substr($digits, 2, 2);
-        $nowY = (int)date('y');
-        $valid = strlen($digits) === 4 && $mm >= 1 && $mm <= 12 && $yy >= $nowY && ($yy > $nowY || $mm >= (int)date('n'));
-
-        if (!$valid) {
-            if (Ivr::canRetry($state, 'c_card_exp')) {
-                $state['step'] = 'c_card_exp';
-                return Ivr::say('That expiration date does not look right. Please enter two digit month and two digit year.') . "\n"
-                    . self::cardExpiryGather($state, 'customer', 'c_card_exp');
-            }
-            return Ivr::giveUp($state);
-        }
-        Ivr::clearRetry($state, 'c_card_exp');
-
-        $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
-        $fields['expires'] = sprintf('%02d/%02d', $mm, $yy);
-        $state['data']['card_blob'] = CardVault::seal($fields);
-
-        $state['step'] = 'c_card_cvv';
-        return self::cardCvvGather($state, 'customer', 'c_card_cvv');
+        return self::collectCardExpiry($state, $input, 'customer', 'c_card', 'c_card_cvv');
     }
 
     private static function cardCvv(array &$state, Input $input): string
     {
         $state['flow'] = 'customer';
-        $cvv = $input->isNone() ? '' : Format::digits($input->value);
-        if (strlen($cvv) < 3 || strlen($cvv) > 4) {
-            if (Ivr::canRetry($state, 'c_card_cvv')) {
-                $state['step'] = 'c_card_cvv';
-                return Ivr::say('That security code was not complete. Please enter the three or four digits from the card.') . "\n"
-                    . self::cardCvvGather($state, 'customer', 'c_card_cvv');
-            }
-            return Ivr::giveUp($state);
-        }
-        Ivr::clearRetry($state, 'c_card_cvv');
-
-        $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
-        $fields['security_code'] = $cvv;
-        $state['data']['card_blob'] = CardVault::seal($fields);
-
-        $state['step'] = 'c_card_zip';
-        return self::zipGather($state, 'customer', 'c_card_zip', Config::script('ask_card_zip'));
+        return self::collectCardCvv($state, $input, 'customer', 'c_card', 'c_card_zip');
     }
 
     private static function cardZip(array &$state, Input $input): string
     {
         $state['flow'] = 'customer';
-        $zip = $input->isNone() ? null : Format::extractZip($input->value);
-        if ($zip === null) {
-            if (Ivr::canRetry($state, 'c_card_zip')) {
-                $state['step'] = 'c_card_zip';
-                return Ivr::say(Config::script('invalid_input')) . "\n"
-                    . self::zipGather($state, 'customer', 'c_card_zip', Config::script('ask_card_zip'));
-            }
-            return Ivr::giveUp($state);
+        $retry = self::collectCardZip($state, $input, 'customer', 'c_card');
+        if ($retry !== null) {
+            return $retry;
         }
-        Ivr::clearRetry($state, 'c_card_zip');
 
-        $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
-        $fields['zip'] = $zip;
-        $state['data']['card_blob'] = CardVault::seal($fields);
         // Marker only - the raw fields stay in the sealed vault and are
         // read back in c_card_put for the API call.
         $state['data']['put_card'] = ['new_card' => true];
-        $state['data']['put_label'] = Format::cardSpeech([
-            'type' => self::cardTypeFromNumber((string)($fields['number'] ?? '')),
-            'last_four' => substr((string)($fields['number'] ?? ''), -4),
-        ]);
+        $state['data']['put_label'] = (string)($state['data']['card_label'] ?? '');
 
         return Ivr::jump($state, 'customer', 'c_card_put');
-    }
-
-    private static function cardTypeFromNumber(string $number): string
-    {
-        $d = Format::digits($number);
-        if (preg_match('/^3[47]/', $d)) {
-            return 'american-express';
-        }
-        if (preg_match('/^4/', $d)) {
-            return 'visa';
-        }
-        if (preg_match('/^(5[1-5]|2[2-7])/', $d)) {
-            return 'mastercard';
-        }
-        if (preg_match('/^6(011|5)/', $d)) {
-            return 'discover';
-        }
-        return '';
     }
 
     /** Put the chosen/new card on the subscription, or save a new card. */

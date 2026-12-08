@@ -1,0 +1,44 @@
+# Dee Voch Phone IVR - Apache hardening
+#
+# Keep the web root limited to the IVR entry points (index.php, signup.php,
+# customer.php, step.php) and the admin portal (portal/). Code, config,
+# state and logs must never be served.
+#
+# For IIS on Windows, see web.config (same rules).
+
+# No directory listings.
+Options -Indexes
+DirectoryIndex index.php
+
+# ---------------------------------------------------------------------------
+# Security headers
+# ---------------------------------------------------------------------------
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set Referrer-Policy "no-referrer"
+    # Uncomment if the app must never be framed (leave off when the portal
+    # or phone switch UI embeds it):
+    # Header set X-Frame-Options "SAMEORIGIN"
+    # Prevent search engines from indexing an IVR endpoint.
+    Header set X-Robots-Tag "noindex, nofollow"
+</IfModule>
+
+# ---------------------------------------------------------------------------
+# Hidden and sensitive files: dotfiles (.git, .htaccess, .gitignore), docs,
+# data and backup files. PHP entry points are unaffected.
+# ---------------------------------------------------------------------------
+<FilesMatch "(^\.|.*\.(json|log|md|ini|bak|sql|yml|yaml|sh|dist|lock|key|example)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Belt and braces for version control metadata (never deploy .git anyway).
+RedirectMatch 404 (^|/)\.git(/|$)
+
+# config/, var/, src/ and tools/ carry their own .htaccess files that deny
+# everything; that is the authoritative block for those directories.

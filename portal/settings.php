@@ -147,9 +147,9 @@ portal_header('Settings', 'settings');
       <label>Log speech transcripts
         <select name="log_speech">
           <option value="on" <?= Config::get('ivr.log_speech') ? 'selected' : '' ?>>On</option>
-          <option value="off" <?= !Config::get('ivr.log_speech') ? 'selected' : '' ?>>Off</option>
+          <option value="off" <?= !Config::get('ivr.log_speech') ? 'selected' : '' ?>>Off (recommended)</option>
         </select>
-        <small>Helps troubleshooting. Card numbers, security codes and one-time codes are always redacted.</small>
+        <small>Off keeps speech transcripts — names, addresses — out of the logs. On writes them to <code>var/logs</code> for troubleshooting. Card numbers, security codes and one-time codes are always redacted, and API paths are always logged masked.</small>
       </label>
     </div>
   </details>

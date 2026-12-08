@@ -554,14 +554,91 @@ $xml = step($next, '0'); // hear the list again
 ok(stripos(sim_texts($xml), 'Press 1 for') !== false, 'press 0 re-lists the subscriptions', sim_texts($xml));
 
 // (h) quote -> signup carries the ZIP without asking again.
-$xml = entry('quote', ['NmsAni' => '15550002222', 'OrigCallID' => 'call-23']);
+$xml = entry('index', ['NmsAni' => '15550002222', 'OrigCallID' => 'call-23']);
 $next = sim_next($xml);
-$xml = step($next, null, '10001');
+$xml = step($next, '3'); // quotes
 $next = sim_next($xml);
+$xml = step($next, null, '10001'); // ZIP by speech
+$next = sim_next($xml);
+ok($next['step'] === 'q_menu', 'quote list reached before signup');
 $xml = step($next, '1'); // sign up now (prefilled ZIP)
 $texts = sim_texts($xml);
 ok(stripos($texts, 'five digit zip') === false, 'signup from quote does not re-ask the ZIP', $texts);
 ok(stripos($texts, 'phone number') !== false, 'signup from quote asks for the phone number first', $texts);
+
+/* ------------------------------------------------------------------ */
+/* S12: security - speech logging policy + masked API paths            */
+/* ------------------------------------------------------------------ */
+
+scenario('Security: speech transcripts gated by log_speech');
+
+$readLogs = static function (): string {
+    $out = '';
+    foreach (glob(DVAPP_VAR . '/logs/*.log') ?: [] as $file) {
+        $out .= (string)file_get_contents($file);
+    }
+    return $out;
+};
+$logMark = static function () use ($readLogs): int {
+    return strlen($readLogs());
+};
+$newLogs = static function (int $mark) use ($readLogs): string {
+    return substr($readLogs(), $mark);
+};
+
+// (a) log_speech off: speech transcripts never reach the logs.
+Config::set('ivr.log_speech', false);
+$mark = $logMark();
+$xml = entry('index', ['NmsAni' => '15550004444', 'OrigCallID' => 'call-30']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, null, 'one zero nine five two'); // spoken ZIP (words)
+$next = sim_next($xml);
+$xml = step($next, '2'); // promo check from the quote menu
+$next = sim_next($xml);
+$xml = step($next, null, 'chanukah twenty six'); // spoken promo code (words)
+$next = sim_next($xml);
+$xml = step($next, null, 'one zero nine five two'); // spoken ZIP: promo lookup fires now
+$delta = $newLogs($mark);
+ok(!str_contains($delta, 'one zero nine five two'), 'log_speech off: zip transcript not logged', $delta);
+ok(!str_contains($delta, 'chanukah twenty six'), 'log_speech off: promo transcript not logged', $delta);
+ok(!str_contains($delta, '10952'), 'log_speech off: zip digits not logged (paths masked)', $delta);
+ok(!str_contains($delta, 'CHANUKAH26'), 'promo code path segments masked from logs', $delta);
+ok(str_contains($delta, '/zones/{zip}'), 'API paths log placeholders');
+ok(str_contains($delta, '/promos/{code}'), 'promo lookup logged with the {code} placeholder');
+
+// (b) log_speech on: transcripts are logged for troubleshooting.
+Config::set('ivr.log_speech', true);
+$mark = $logMark();
+$xml = entry('index', ['NmsAni' => '15550005555', 'OrigCallID' => 'call-31']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, null, 'one zero zero zero one'); // spoken ZIP (words)
+$delta = $newLogs($mark);
+ok(str_contains($xml, 'q_menu'), 'quote flow continues', $xml);
+ok(str_contains($delta, 'one zero zero zero one'), 'log_speech on: transcript logged', $delta);
+ok(str_contains($delta, 'text='), 'log_speech on: transcript is clearly marked');
+
+// (c) Even with transcripts on, API paths stay masked and DTMF is never
+// logged; spoken digits as words still do not appear as digits.
+ok(str_contains($delta, '/zones/{zip}'), 'API paths stay masked with log_speech on', $delta);
+ok(!str_contains($delta, '10001'), 'zip digits still absent with log_speech on', $delta);
+
+// (d) Promo code segment masked too (driven with transcripts on).
+$next = sim_next($xml);
+$xml = step($next, '2'); // promo check
+$next = sim_next($xml);
+$xml = step($next, null, 'chanukah twenty six');
+$next = sim_next($xml);
+$xml = step($next, null, 'one one two one nine'); // ZIP: promo lookup fires now
+$delta = $newLogs($mark);
+ok(str_contains($delta, '/promos/{code}'), 'promo path logs the {code} placeholder', $delta);
+ok(!str_contains($delta, 'CHANUKAH26'), 'promo code never in logs, even with log_speech on', $delta);
+
+// Restore the safe default.
+Config::set('ivr.log_speech', false);
 
 /* ------------------------------------------------------------------ */
 

@@ -186,6 +186,20 @@ final class DeeVochClient
     }
 
     /**
+     * Log-safe endpoint path: caller-derived values (query strings, ZIP
+     * path segments, promo codes) become placeholders so speech-derived
+     * data never reaches the logs. System ids (customer, verification)
+     * are kept for troubleshooting.
+     */
+    private static function safePath(string $path): string
+    {
+        $path = preg_replace('/\?.*$/', '', $path) ?? $path;
+        $path = preg_replace('#/\d{5}(?=/|$)#', '/{zip}', $path) ?? $path;
+        $path = preg_replace('#/promos/[^/]+#', '/promos/{code}', $path) ?? $path;
+        return $path;
+    }
+
+    /**
      * @return array{ok:bool, status:int, data:?array, warnings:array, error:?array, timed_out:bool}
      */
     private function call(string $method, string $path, ?array $body = null, ?string $idempotencyKey = null): array
@@ -209,7 +223,7 @@ final class DeeVochClient
         }
 
         // Redact-safe breadcrumb (no bodies: they may contain card data).
-        Log::info(sprintf('api %s %s', $method, $path));
+        Log::info(sprintf('api %s %s', $method, self::safePath($path)));
 
         $attempts = 0;
         $maxAttempts = $idempotencyKey !== null ? 3 : 2;
@@ -221,14 +235,14 @@ final class DeeVochClient
 
             if ($result['timed_out']) {
                 // Safe retry: same idempotency key, same attempt.
-                Log::warn(sprintf('api timeout %s %s (attempt %d)', $method, $path, $attempts));
+                Log::warn(sprintf('api timeout %s %s (attempt %d)', $method, self::safePath($path), $attempts));
                 usleep(500_000);
                 continue;
             }
 
             if ($result['status'] === 429) {
                 // Rate limit: pause, then retry once.
-                Log::warn(sprintf('api rate limited %s %s', $method, $path));
+                Log::warn(sprintf('api rate limited %s %s', $method, self::safePath($path)));
                 sleep(5);
                 continue;
             }
@@ -277,7 +291,7 @@ final class DeeVochClient
 
         if (!$response['ok']) {
             $code = $response['error']['code'] ?? 'unknown';
-            Log::warn(sprintf('api error %s %s -> %s', $method, $path, Redact::scrub((string)$code)));
+            Log::warn(sprintf('api error %s %s -> %s', $method, self::safePath($path), Redact::scrub((string)$code)));
         }
 
         return $response;

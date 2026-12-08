@@ -88,7 +88,10 @@ final class Config
             'url_secret' => '',
             'action_base' => '',
             'max_retries' => 3,
-            'log_speech' => true,
+            // Off by default: speech transcripts contain names and
+            // addresses (PII). Turning this on writes them to var/logs
+            // for troubleshooting; card data is always redacted.
+            'log_speech' => false,
         ],
         'zip_lookup' => [
             'url' => 'https://api.zippopotam.us/us/{zip}',

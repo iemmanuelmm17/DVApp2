@@ -18,12 +18,19 @@ final class Router
     public static function dispatch(array &$state, Input $input): string
     {
         $flow = (string)($state['flow'] ?? 'main');
-        Log::info(sprintf(
+        $line = sprintf(
             'flow=%s step=%s input=%s',
             $flow,
             (string)($state['step'] ?? '?'),
             $input->isNone() ? 'none' : ($input->isSpeech() ? 'speech' : 'dtmf')
-        ));
+        );
+        // Speech transcripts hold names and addresses (PII): only log the
+        // text when the operator explicitly opts in (ivr.log_speech). DTMF
+        // values are never logged - they can carry card numbers.
+        if ($input->isSpeech() && Config::get('ivr.log_speech', false)) {
+            $line .= ' text=' . json_encode(Redact::scrub($input->value), JSON_UNESCAPED_UNICODE);
+        }
+        Log::info($line);
 
         return match ($flow) {
             'customer' => CustomerFlow::handle($state, $input),

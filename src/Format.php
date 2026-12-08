@@ -455,6 +455,25 @@ final class Format
         };
     }
 
+    /** Card brand from a number (digits only are ever inspected). */
+    public static function cardType(string $number): string
+    {
+        $d = self::digits($number);
+        if (preg_match('/^3[47]/', $d)) {
+            return 'american-express';
+        }
+        if (preg_match('/^4/', $d)) {
+            return 'visa';
+        }
+        if (preg_match('/^(5[1-5]|2[2-7])/', $d)) {
+            return 'mastercard';
+        }
+        if (preg_match('/^6(011|5)/', $d)) {
+            return 'discover';
+        }
+        return '';
+    }
+
     /** Card label safe to read aloud: type + last four only. */
     public static function cardSpeech(array $card): string
     {

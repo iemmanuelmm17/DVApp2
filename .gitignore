@@ -1,5 +1,7 @@
-# Runtime data (call state, logs)
-var/
+# Runtime data (call state, logs) - but keep the web-server deny files.
+var/*
+!var/.htaccess
+!var/web.config
 
 # Local configuration with secrets (API keys, admin password)
 config/settings.json
