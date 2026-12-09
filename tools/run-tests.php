@@ -128,7 +128,7 @@ ok(str_contains($xml, 'input="dtmf"'), 'menu uses DTMF');
 $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 ok(str_contains(sim_texts($xml), 'say the five digit zip code') || str_contains($xml, 'q_zip'), 'quote flow asks for ZIP (speech)', sim_texts($xml));
-ok(str_contains($xml, 'input="speech"'), 'ZIP collected by speech');
+ok(str_contains($xml, 'input="dtmf speech"'), 'ZIP gather collects speech and keypad');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'one one two one nine');
@@ -175,7 +175,7 @@ ok(str_contains($xml, 's_phone'), 'signup asks for phone first');
 $next = sim_next($xml);
 $xml = step($next, '3475550123');
 ok(str_contains($xml, 's_zip'), 'then asks for ZIP (speech)');
-ok(str_contains($xml, 'input="speech"'), 'ZIP by speech');
+ok(str_contains($xml, 'input="dtmf speech"'), 'ZIP gather collects speech and keypad');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'the zip is 1 1 2 1 9');
@@ -769,6 +769,7 @@ $next = sim_next($xml);
 $xml = step($next, '1'); // first start week
 $next = sim_next($xml);
 $xml = step($next, '1'); // auto-renew on -> name
+ok(str_contains($xml, 'input="dtmf speech"'), 'name gather collects speech and keypad');
 $next = sim_next($xml);
 $xml = step($next, null, 'yossi testman');
 $texts = sim_texts($xml);

@@ -119,8 +119,10 @@ abstract class Base
     protected static function zipGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+            'input' => 'dtmf speech',
+            'numDigits' => '5',
             'timeout' => '15',
+            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'yes',
@@ -144,8 +146,9 @@ abstract class Base
     protected static function nameGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+            'input' => 'dtmf speech',
             'timeout' => '10',
+            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'no',
@@ -156,8 +159,9 @@ abstract class Base
     protected static function streetGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+            'input' => 'dtmf speech',
             'timeout' => '12',
+            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'yes',
@@ -168,8 +172,9 @@ abstract class Base
     protected static function aptGather(array $state, string $flow, string $step): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+            'input' => 'dtmf speech',
             'timeout' => '10',
+            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'yes',
@@ -180,8 +185,9 @@ abstract class Base
     protected static function promoGather(array $state, string $flow, string $step): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+            'input' => 'dtmf speech',
             'timeout' => '10',
+            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'no',
             'numerals' => 'no',

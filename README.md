@@ -73,7 +73,9 @@ billing ZIP, yes-no confirmations.
 used: *"That's Yossi Testman, is that correct? Press 1 for yes, press 2
 for no."* Press 1 continues; press 2 says *"No problem."* and repeats the
 question. A ZIP carried over from a quote (already confirmed there) is
-not asked again.
+not asked again. Speech gathers are `input="dtmf speech"` — the caller
+can **say the answer or press it on the keypad** (ZIP gathers accept
+5-digit keypad entry).
 
 Speech gathers use Deepgram smart formatting (`smartFormat`, `numerals`)
 and the app normalises the transcripts further:
