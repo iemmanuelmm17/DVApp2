@@ -116,8 +116,11 @@ configurable (*Settings → Gather prompt placement*): **inside the
 gather** (default) folds every prompt and retry message into the gather,
 so input is collected while the prompt is still speaking and keypad
 presses are not lost; **before the gather** plays the messages first.
-Card gathers take their time: the card number gather allows 30 seconds
-to enter up to 19 digits (16-digit cards included).
+Either way a prompt group is emitted as a **single `<Say>`** — NetSapiens
+plays only the first `<Say>` it finds, so welcome + menu + cue (or retry
++ prompt + cue) are merged into one element and the whole prompt is
+heard. Card gathers take their time: the card number gather allows 30
+seconds to enter up to 19 digits (16-digit cards included).
 
 The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
 as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.

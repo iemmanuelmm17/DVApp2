@@ -775,6 +775,7 @@ $texts = sim_texts($xml);
 ok(str_contains($texts, 'Yossi Testman, is that correct?'), 'name confirmation spoken', $texts);
 ok(str_contains($texts, 'Press 1 for yes, press 2 for no'), 'confirmation offers 1 yes / 2 no', $texts);
 ok(str_contains($xml, 'say_confirm'), 'confirmation gathers a key');
+ok(substr_count($xml, '<Say') === 1, 'confirmation response has exactly one Say', $xml);
 
 // (b) press 2 = no: "No problem." and the question repeats.
 $next = sim_next($xml);
@@ -813,6 +814,7 @@ ok(
     'card retry Say is inside the Gather',
     substr($xml, 0, 300)
 );
+ok(substr_count($xml, '<Say') === 1, 'card retry response has exactly one Say', $xml);
 
 // (b) a 16-digit card number is accepted and moves to the expiry.
 $next = sim_next($xml);
@@ -826,6 +828,33 @@ ok(str_contains($delta, 'result=ok length=16'), 'card debug logs validity and le
 ok(str_contains($delta, 'last4=1111'), 'card debug logs last four only', $delta);
 ok(!str_contains($delta, '4111111111111111'), 'card debug never logs the full card number', $delta);
 Config::set('ivr.log_card_debug', false);
+
+scenario('Single Say per response (NetSapiens plays only the first)');
+
+// The menu must emit exactly one <Say> carrying welcome + options + cue.
+$xml = entry('index', ['NmsAni' => '15550001414', 'OrigCallID' => 'call-60']);
+ok(substr_count($xml, '<Say') === 1, 'menu response has exactly one Say', $xml);
+ok(
+    str_contains($xml, 'Thank you for calling')
+        && str_contains($xml, 'For your existing account')
+        && str_contains($xml, 'Please press a key now.'),
+    'the single Say carries welcome, options and cue'
+);
+
+// Multi-line prompts (plan lists) collapse into one Say too.
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, null, '1 1 2 1 9');
+$xml = confirm_yes($xml); // confirm the spoken ZIP
+ok(substr_count($xml, '<Say') === 1, 'plan list response has exactly one Say', $xml);
+ok(str_contains($xml, 'Press 1 for') && str_contains($xml, 'Press 2 for'), 'the single Say lists every plan');
+
+// Both layout settings keep one Say per response.
+Config::set('ivr.say_inside_gather', false);
+$xml = entry('index', ['NmsAni' => '15550001414', 'OrigCallID' => 'call-61']);
+ok(substr_count($xml, '<Say') === 1, 'setting off: prompt + cue still one Say', $xml);
+Config::set('ivr.say_inside_gather', true);
 
 scenario('Version');
 ok(preg_match('/^\d+\.\d+\.\d+$/', \App\Config::VERSION) === 1, 'Config::VERSION is a version string', \App\Config::VERSION);

@@ -133,9 +133,9 @@ final class Ivr
             : 'Please go ahead.';
 
         if (Config::get('ivr.say_inside_gather', true)) {
-            return Xml::gather($attrs, self::say($prompt) . "\n" . self::say($cue));
+            return Xml::gather($attrs, self::say($prompt . ' ' . $cue));
         }
-        return self::say($prompt) . "\n" . Xml::gather($attrs, self::say($cue));
+        return self::say($prompt . ' ' . $cue) . "\n" . Xml::gather($attrs);
     }
 
     /** A single-key menu gather. */

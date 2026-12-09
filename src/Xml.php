@@ -23,6 +23,35 @@ final class Xml
                 $inner
             ) ?? $inner;
         }
+        // NetSapiens plays only the first <Say> of a prompt group (only
+        // one nested <Say> per <Gather>, some builds only one per XML):
+        // merge every run of consecutive Says into a single Say so the
+        // whole prompt is heard. Transition Says (with an action) keep
+        // their own element.
+        $inner = preg_replace_callback(
+            '#(?:<Say\b(?![^>]*\baction=)[^>]*>.*?</Say>\s*)+#s',
+            static function (array $m): string {
+                if (!preg_match_all('#<Say\b[^>]*>.*?</Say>#s', $m[0], $mm)) {
+                    return $m[0];
+                }
+                $open = '';
+                $texts = [];
+                foreach ($mm[0] as $one) {
+                    if ($open === '' && preg_match('#^<Say\b[^>]*>#', $one, $o)) {
+                        $open = $o[0];
+                    }
+                    if (preg_match('#^<Say\b[^>]*>(.*)</Say>$#s', $one, $t)) {
+                        $body = trim($t[1]);
+                        if ($body !== '') {
+                            $texts[] = $body;
+                        }
+                    }
+                }
+                preg_match('/(\s*)$/', $m[0], $trail);
+                return $open . implode(' ', $texts) . '</Say>' . ($trail[1] ?? '');
+            },
+            $inner
+        ) ?? $inner;
         $xml = $asResponse ? "<Response>" . $inner . "\n</Response>" : $inner;
         if (!headers_sent()) {
             header('Content-Type: text/xml; charset=utf-8');
