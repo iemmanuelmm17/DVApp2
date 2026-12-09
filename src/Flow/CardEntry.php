@@ -1,19 +1,10 @@
 <?php
 /**
- * Shared card collection steps (number -> expiry -> security code -> ZIP).
- *
- * Both the signup flow (s_card_*) and the customer flow (c_card_*) run the
- * same DTMF-only collection: validate, seal each field into the CardVault
- * immediately, and gather the next field. The flows differ only in step
- * names and in what happens after the ZIP is collected, so each flow keeps
- * a thin wrapper that names its steps and handles completion.
- *
- * Card fields are never stored or logged in the clear, never spoken back
- * beyond type + last four, and speech input is never accepted for them.
- *
- * Optional debug tracing (Config "log_card_debug") records METADATA only -
- * digit counts, lengths, brand, last four, validity. The PAN and security
- * code values themselves are never written to any log.
+ * Shared card collection steps. Keypad only (card data never uses
+ * speech or transcripts). The switch completes a Gather only when
+ * exactly numDigits arrive, so the number is asked in parts: first the
+ * number of digits on the card (2), then balanced groups of up to four
+ * digits with exact counts. Every prompt lives INSIDE its Gather.
  */
 declare(strict_types=1);
 
@@ -24,102 +15,155 @@ use App\Config;
 use App\Format;
 use App\Input;
 use App\Ivr;
-use App\Log;
 
 trait CardEntry
 {
     /**
-     * Debug trace for one card step (metadata only, gated by the
-     * log_card_debug setting - never any card values).
+     * Balanced part sizes for a card number of $len digits: groups of up
+     * to four (16 -> 4+4+4+4, 15 -> 4+4+4+3, 13 -> 4+3+3+3).
      */
-    private static function cardDebug(string $step, Input $input, string $detail): void
+    private static function cardNumPlan(int $len): array
     {
-        if (!Config::get('ivr.log_card_debug', false)) {
-            return;
+        $parts = (int)ceil($len / 4);
+        $base = intdiv($len, $parts);
+        $extra = $len % $parts;
+        $plan = [];
+        for ($i = 0; $i < $parts; $i++) {
+            $plan[] = $base + ($i < $extra ? 1 : 0);
         }
-        $in = $input->isNone() ? 0 : strlen(Format::digits($input->value));
-        Log::info('card-debug ' . $step . ' input-digits=' . $in . ' ' . $detail);
+        return $plan;
     }
 
-    /**
-     * Collect the card number and gather the expiry.
-     * Step: "{prefix}_num" -> "{nextStep}".
-     */
     protected static function collectCardNumber(array &$state, Input $input, string $flow, string $prefix, string $nextStep): string
     {
         $step = $prefix . '_num';
-        $number = $input->isNone() ? null : Format::extractCardNumber($input->value);
-        if ($number === null) {
-            self::cardDebug($step, $input, 'result=invalid');
+        $plan = $state['data']['card_num_plan'] ?? null;
+        $idx = (int)($state['data']['card_num_idx'] ?? 0);
+
+        if (!is_array($plan) || $plan === []) {
+            // First answer: how many digits the card has (2 digits).
+            $raw = $input->isNone() ? '' : Format::digits($input->value);
+            $len = (int)$raw;
+            if (strlen($raw) !== 2 || $len < 13 || $len > 19) {
+                self::cardDebug($step, $input, 'result=invalid');
+                if (Ivr::canRetry($state, $step)) {
+                    $state['step'] = $step;
+                    return Ivr::say('That does not look right. ' . Config::script('ask_card_length'))
+                        . "\n" . self::cardLengthGather($state, $flow, $step);
+                }
+                return Ivr::giveUp($state);
+            }
+            Ivr::clearRetry($state, $step);
+            $plan = self::cardNumPlan($len);
+            $state['data']['card_num_plan'] = $plan;
+            $state['data']['card_num_idx'] = 0;
+            self::cardDebug($step, $input, 'result=ok length=' . $len . ' parts=' . implode('+', $plan));
+            return self::cardPartGather($state, $flow, $step, (int)$plan[0], true, count($plan) === 1);
+        }
+
+        // Later answers: one exact-size part of the number.
+        $size = (int)($plan[$idx] ?? 4);
+        $digits = $input->isNone() ? '' : Format::digits($input->value);
+        if (strlen($digits) !== $size) {
+            self::cardDebug($step, $input, 'result=invalid part=' . ($idx + 1) . '/' . count($plan));
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
-                return Ivr::say('That card number was not complete. Please enter it again using the keypad.') . "\n"
-                    . self::cardNumberGather($state, $flow, $step);
+                return Ivr::say('That was not ' . self::numWord($size) . ' digits. Please try again.')
+                    . "\n" . self::cardPartGather($state, $flow, $step, $size, $idx === 0, $idx === count($plan) - 1);
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
+
+        $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
+        $fields['number'] = (string)($fields['number'] ?? '') . $digits;
+        $state['data']['card_blob'] = CardVault::seal($fields);
+
+        $idx++;
+        $state['data']['card_num_idx'] = $idx;
+        self::cardDebug($step, $input, 'part=' . $idx . '/' . count($plan) . ' result=ok');
+
+        if ($idx < count($plan)) {
+            return self::cardPartGather($state, $flow, $step, (int)$plan[$idx], false, $idx === count($plan) - 1);
+        }
+
+        $number = (string)($fields['number'] ?? '');
+        unset($state['data']['card_num_plan'], $state['data']['card_num_idx']);
         self::cardDebug($step, $input, 'result=ok length=' . strlen($number)
             . ' brand=' . Format::cardType($number) . ' last4=' . substr($number, -4));
-
-        // Sealed immediately - never stored or logged in the clear.
-        $state['data']['card_blob'] = CardVault::seal(['number' => $number]);
 
         $state['step'] = $nextStep;
         return self::cardExpiryGather($state, $flow, $nextStep);
     }
 
-    /**
-     * Collect the expiry (MMYY) and gather the security code.
-     * Step: "{prefix}_exp" -> "{nextStep}".
-     */
     protected static function collectCardExpiry(array &$state, Input $input, string $flow, string $prefix, string $nextStep): string
     {
         $step = $prefix . '_exp';
-        $digits = $input->isNone() ? '' : Format::digits($input->value);
-        $mm = (int)substr($digits, 0, 2);
-        $yy = (int)substr($digits, 2, 2);
-        $nowY = (int)date('y');
-        $valid = strlen($digits) === 4 && $mm >= 1 && $mm <= 12 && $yy >= $nowY && ($yy > $nowY || $mm >= (int)date('n'));
-
-        if (!$valid) {
+        if ($input->isNone()) {
+            if (Ivr::canRetry($state, $step)) {
+                $state['step'] = $step;
+                return Ivr::say(Config::script('invalid_input'))
+                    . "\n" . self::cardExpiryGather($state, $flow, $step);
+            }
+            return Ivr::giveUp($state);
+        }
+        $d = Format::digits($input->value);
+        $month = (int)substr($d, 0, 2);
+        $year = (int)substr($d, 2, 2);
+        if (strlen($d) !== 4 || $month < 1 || $month > 12) {
             self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
-                return Ivr::say('That expiration date does not look right. Please enter two digit month and two digit year.') . "\n"
-                    . self::cardExpiryGather($state, $flow, $step);
+                return Ivr::say(Config::script('invalid_input'))
+                    . "\n" . self::cardExpiryGather($state, $flow, $step);
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
-        self::cardDebug($step, $input, 'result=ok');
 
         $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
-        $fields['expires'] = sprintf('%02d/%02d', $mm, $yy);
+        $fields['expires'] = sprintf('%02d/%02d', $month, $year);
         $state['data']['card_blob'] = CardVault::seal($fields);
+        self::cardDebug($step, $input, 'result=ok');
 
         $state['step'] = $nextStep;
-        return self::cardCvvGather($state, $flow, $nextStep);
+        return self::cardCvvSizeGather($state, $flow, $nextStep);
     }
 
-    /**
-     * Collect the security code and gather the billing ZIP.
-     * Step: "{prefix}_cvv" -> "{nextStep}".
-     */
     protected static function collectCardCvv(array &$state, Input $input, string $flow, string $prefix, string $nextStep): string
     {
         $step = $prefix . '_cvv';
+        $size = $state['data']['card_cvv_size'] ?? null;
+
+        if ($size === null) {
+            // First answer: how many digits the security code has.
+            $d = $input->isNone() ? '' : Format::digits($input->value);
+            if ($d !== '3' && $d !== '4') {
+                self::cardDebug($step, $input, 'result=invalid');
+                if (Ivr::canRetry($state, $step)) {
+                    $state['step'] = $step;
+                    return Ivr::say(Config::script('invalid_input') . ' ' . Config::script('ask_card_cvv_size'))
+                        . "\n" . self::cardCvvSizeGather($state, $flow, $step);
+                }
+                return Ivr::giveUp($state);
+            }
+            Ivr::clearRetry($state, $step);
+            $state['data']['card_cvv_size'] = (int)$d;
+            return self::cardCvvGather($state, $flow, $step, (int)$d);
+        }
+
         $cvv = $input->isNone() ? '' : Format::digits($input->value);
-        if (strlen($cvv) < 3 || strlen($cvv) > 4) {
+        if (strlen($cvv) !== (int)$size) {
             self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
-                return Ivr::say('That security code was not complete. Please enter the three or four digits from the card.') . "\n"
-                    . self::cardCvvGather($state, $flow, $step);
+                return Ivr::say('That was not ' . self::numWord((int)$size) . ' digits. Please enter the security code again.')
+                    . "\n" . self::cardCvvGather($state, $flow, $step, (int)$size);
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
+        unset($state['data']['card_cvv_size']);
         self::cardDebug($step, $input, 'result=ok length=' . strlen($cvv));
 
         $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
@@ -131,32 +175,36 @@ trait CardEntry
     }
 
     /**
-     * Collect the billing ZIP (keypad, like the card fields) and finish the
-     * collection: the sealed vault holds the fields and a safe label
-     * (type + last four only) is stored in $state['data']['card_label'].
-     *
-     * Returns retry/give-up XML, or null on success - the caller decides
-     * what happens next (confirm, charge, put-on-subscription...).
+     * Collect the billing ZIP; returns null when the card is complete.
+     * The safe label (type + last four only) is stored for the confirm.
      */
     protected static function collectCardZip(array &$state, Input $input, string $flow, string $prefix): ?string
     {
-        $step = $prefix . '_zip';
-        $zip = $input->isNone() ? null : Format::extractZip($input->value);
-        if ($zip === null) {
+        $step = $prefix . '_czip';
+        if ($input->isNone()) {
+            if (Ivr::canRetry($state, $step)) {
+                $state['step'] = $step;
+                return Ivr::say(Config::script('invalid_input'))
+                    . "\n" . self::cardZipGather($state, $flow, $step);
+            }
+            return Ivr::giveUp($state);
+        }
+        $zip = Format::digits($input->value);
+        if (strlen($zip) !== 5) {
             self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
-                return Ivr::say(Config::script('invalid_input')) . "\n"
-                    . self::cardZipGather($state, $flow, $step);
+                return Ivr::say(Config::script('invalid_input'))
+                    . "\n" . self::cardZipGather($state, $flow, $step);
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
-        self::cardDebug($step, $input, 'result=ok');
 
         $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
         $fields['zip'] = $zip;
         $state['data']['card_blob'] = CardVault::seal($fields);
+        self::cardDebug($step, $input, 'result=ok');
 
         // Safe label: type + last four only.
         $state['data']['card_label'] = Format::cardSpeech([
@@ -165,5 +213,15 @@ trait CardEntry
         ]);
 
         return null;
+    }
+
+    /** Metadata-only card debug line - NEVER log the PAN or security code. */
+    private static function cardDebug(string $step, Input $input, string $info): void
+    {
+        if (!Config::get('ivr.log_card_debug', false)) {
+            return;
+        }
+        $in = $input->isNone() ? 0 : strlen(Format::digits($input->value));
+        \App\Log::info('card-debug ' . $step . ' input-digits=' . $in . ' ' . $info);
     }
 }

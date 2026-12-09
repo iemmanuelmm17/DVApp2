@@ -115,11 +115,24 @@ abstract class Base
         return $out;
     }
 
-    /** ZIP gather (speech only, per input rules). */
-    protected static function zipGather(array $state, string $flow, string $step, string $prompt = ''): string
+    /** Prefix gather attrs with the script's input mode ('' = omit; keypad default). */
+    protected static function inputAttrs(string $script, array $attrs): array
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+        $in = Config::gatherInput($script);
+        return $in !== '' ? ['input' => $in] + $attrs : $attrs;
+    }
+
+    /** Spoken form of a small number. */
+    protected static function numWord(int $n): string
+    {
+        $words = [1 => 'one', 2 => 'two', 3 => 'three', 4 => 'four', 5 => 'five', 6 => 'six', 7 => 'seven'];
+        return $words[$n] ?? (string)$n;
+    }
+
+    /** ZIP gather (input mode per script: both / speech / keypad). */
+    protected static function zipGather(array $state, string $flow, string $step, string $prompt = '', string $script = 'ask_zip'): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs($script, [
             'numDigits' => '5',
             'timeout' => '15',
             'digitEndTimeout' => '3',
@@ -127,7 +140,7 @@ abstract class Base
             'smartFormat' => 'yes',
             'numerals' => 'yes',
             'hints' => 'zip code',
-        ], $prompt !== '' ? $prompt : Config::script('ask_zip'));
+        ]), $prompt !== '' ? $prompt : Config::script($script));
     }
 
     /**
@@ -139,14 +152,14 @@ abstract class Base
     {
         return self::zipGather($state, $flow, $step,
             Config::script('zip_not_served')
-            . ' Press 0 to go back to ' . $backLabel . ', or enter another zip code.');
+            . ' Press 0 to go back to ' . $backLabel . ', or enter another zip code.',
+            'zip_not_served');
     }
 
-    /** ZIP by keypad (the switch drops DTMF in its speech branch). */
+    /** ZIP by keypad (pure keypad fallback; input attribute omitted). */
     protected static function zipKeypadGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
             'numDigits' => '5',
             'timeout' => '15',
             'digitEndTimeout' => '3',
@@ -155,8 +168,8 @@ abstract class Base
 
     /**
      * ZIP re-ask that collects BOTH ways: an empty answer alternates
-     * between the speech gather and the keypad gather (the switch's
-     * speech branch ignores DTMF, so one gather cannot take both).
+     * between the speech gather and the keypad gather (some switches
+     * drop DTMF in the speech branch, so a pure-keypad fallback helps).
      */
     protected static function zipRetryGather(array &$state, string $flow, string $step, string $prefix, bool $emptyInput, string $backLabel = ''): string
     {
@@ -179,96 +192,116 @@ abstract class Base
         return $prefix !== '' ? Ivr::say($prefix) . "\n" . $gather : $gather;
     }
 
-    /** Name gather (speech only). */
+    /** Name gather (input mode per script). */
     protected static function nameGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_name', [
             'timeout' => '10',
-            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'no',
-        ], $prompt !== '' ? $prompt : Config::script('ask_name'));
+        ]), $prompt !== '' ? $prompt : Config::script('ask_name'));
     }
 
-    /** Street address gather (speech only). */
+    /** Street address gather (input mode per script). */
     protected static function streetGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_street', [
             'timeout' => '12',
-            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'yes',
-        ], $prompt !== '' ? $prompt : Config::script('ask_street'));
+        ]), $prompt !== '' ? $prompt : Config::script('ask_street'));
     }
 
-    /** Apartment/suite gather (speech only). */
+    /** Apartment/suite gather (input mode per script). */
     protected static function aptGather(array $state, string $flow, string $step): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_apt', [
             'timeout' => '10',
-            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'yes',
             'numerals' => 'yes',
-        ], Config::script('ask_apt'));
+        ]), Config::script('ask_apt'));
     }
 
-    /** Promo code gather (speech only). */
+    /** Promo code gather (input mode per script). */
     protected static function promoGather(array $state, string $flow, string $step): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'speech',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_promo', [
             'timeout' => '10',
-            'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
             'smartFormat' => 'no',
             'numerals' => 'no',
-        ], Config::script('ask_promo'));
+        ]), Config::script('ask_promo'));
     }
 
-    /** Card number gather (DTMF - card data never uses speech or logs). */
-    protected static function cardNumberGather(array $state, string $flow, string $step): string
+    /**
+     * Card length question: 2 digits, 13-19 (exact counts only). Also
+     * the fresh-entry point: any partial card entry state is dropped.
+     */
+    protected static function cardLengthGather(array &$state, string $flow, string $step): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
-            'timeout' => '30',
-            'digitEndTimeout' => '3',
-        ], Config::script('ask_card_number'));
+        unset($state['data']['card_num_plan'], $state['data']['card_num_idx']);
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_card_length', [
+            'numDigits' => '2',
+            'timeout' => '15',
+            'digitEndTimeout' => '2',
+        ]), Config::script('ask_card_length'));
+    }
+
+    /**
+     * One exact-size part of the card number (the switch completes a
+     * gather only when exactly numDigits arrive, so the number is asked
+     * in parts of up to four digits).
+     */
+    protected static function cardPartGather(array $state, string $flow, string $step, int $size, bool $first, bool $last): string
+    {
+        $part = ($first ? 'first ' : ($last ? 'last ' : 'next ')) . self::numWord($size);
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_card_number', [
+            'numDigits' => (string)$size,
+            'timeout' => '20',
+            'digitEndTimeout' => '2',
+        ]), Config::script('ask_card_number', ['part' => $part]));
     }
 
     protected static function cardExpiryGather(array $state, string $flow, string $step): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_card_expiry', [
             'numDigits' => '4',
             'timeout' => '15',
             'digitEndTimeout' => '3',
-        ], Config::script('ask_card_expiry'));
+        ]), Config::script('ask_card_expiry'));
     }
 
     /** Billing ZIP gather for card steps (keypad, like the card fields). */
     protected static function cardZipGather(array $state, string $flow, string $step): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_card_zip', [
             'numDigits' => '5',
             'timeout' => '15',
             'digitEndTimeout' => '3',
-        ], Config::script('ask_card_zip'));
+        ]), Config::script('ask_card_zip'));
     }
 
-    protected static function cardCvvGather(array $state, string $flow, string $step): string
+    /** Security code size question (press 3 or 4), then the exact-length code. */
+    protected static function cardCvvSizeGather(array &$state, string $flow, string $step): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
+        unset($state['data']['card_cvv_size']);
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_card_cvv_size', [
+            'numDigits' => '1',
             'timeout' => '15',
-            'digitEndTimeout' => '3',
-        ], Config::script('ask_card_cvv'));
+            'digitEndTimeout' => '2',
+        ]), Config::script('ask_card_cvv_size'));
+    }
+
+    protected static function cardCvvGather(array $state, string $flow, string $step, int $size): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('ask_card_cvv', [
+            'numDigits' => (string)$size,
+            'timeout' => '15',
+            'digitEndTimeout' => '2',
+        ]), Config::script('ask_card_cvv'));
     }
 
     /* ---------------------------------------------------------------- */
@@ -285,12 +318,11 @@ abstract class Base
     /** The response when a phone-number field is expected (10 digits, DTMF). */
     protected static function phoneGather(array $state, string $flow, string $step, string $prompt): string
     {
-        return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
+        return Ivr::gatherPrompt($state, $flow, $step, self::inputAttrs('verify_ask_phone', [
             'numDigits' => '10',
             'timeout' => '20',
             'digitEndTimeout' => '3',
-        ], $prompt);
+        ]), $prompt);
     }
 
     /* ---------------------------------------------------------------- */

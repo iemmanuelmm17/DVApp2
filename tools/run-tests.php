@@ -123,12 +123,12 @@ scenario('Main menu, quotes, promos, terms');
 
 $xml = entry('index', ['NmsAni' => '17185550199', 'NmsDnis' => '18005551234', 'OrigCallID' => 'call-1']);
 ok(str_contains(sim_texts($xml), 'Thank you for calling'), 'welcome plays', sim_texts($xml));
-ok(str_contains($xml, 'input="dtmf"'), 'menu uses DTMF');
+ok(!str_contains($xml, 'input='), 'menu gather uses keypad (input omitted)');
 
 $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 ok(str_contains(sim_texts($xml), 'say the five digit zip code') || str_contains($xml, 'q_zip'), 'quote flow asks for ZIP (speech)', sim_texts($xml));
-ok(str_contains($xml, 'input="speech"'), 'ZIP asks by speech');
+ok(str_contains($xml, 'input="dtmf speech"'), 'ZIP collects keypad and speech');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'one one two one nine');
@@ -175,7 +175,7 @@ ok(str_contains($xml, 's_phone'), 'signup asks for phone first');
 $next = sim_next($xml);
 $xml = step($next, '3475550123');
 ok(str_contains($xml, 's_zip'), 'then asks for ZIP (speech)');
-ok(str_contains($xml, 'input="speech"'), 'ZIP asks by speech');
+ok(str_contains($xml, 'input="dtmf speech"'), 'ZIP collects keypad and speech');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'the zip is 1 1 2 1 9');
@@ -214,9 +214,15 @@ ok(str_contains($texts, '399 dollars') || str_contains($texts, 'total'), 'quote 
 ok(str_contains($xml, 's_card_num'), 'asks card number via DTMF');
 
 $next = sim_next($xml);
-$xml = step($next, '4111111111111111');
+$xml = step($next, '16');
+foreach (['4111', '1111', '1111', '1111'] as $i => $part) {
+    $next = sim_next($xml);
+    $xml = step($next, $part);
+}
 $next = sim_next($xml);
 $xml = step($next, '1229');
+$next = sim_next($xml);
+$xml = step($next, '3');
 $next = sim_next($xml);
 $xml = step($next, '123');
 $next = sim_next($xml);
@@ -379,9 +385,15 @@ ok(str_contains($xml, 'c_ren_cardask'), 'offers another card');
 $next = sim_next($xml);
 $xml = step($next, '1'); // new card
 $next = sim_next($xml);
-$xml = step($next, '4111111111111111');
+$xml = step($next, '16');
+foreach (['4111', '1111', '1111', '1111'] as $i => $part) {
+    $next = sim_next($xml);
+    $xml = step($next, $part);
+}
 $next = sim_next($xml);
 $xml = step($next, '1229');
+$next = sim_next($xml);
+$xml = step($next, '3');
 $next = sim_next($xml);
 $xml = step($next, '123');
 $next = sim_next($xml);
@@ -415,9 +427,15 @@ $xml = step($next, '6'); // cards menu
 $next = sim_next($xml);
 $xml = step($next, '2'); // add
 $next = sim_next($xml);
-$xml = step($next, '4111111111111111');
+$xml = step($next, '16');
+foreach (['4111', '1111', '1111', '1111'] as $i => $part) {
+    $next = sim_next($xml);
+    $xml = step($next, $part);
+}
 $next = sim_next($xml);
 $xml = step($next, '1229');
+$next = sim_next($xml);
+$xml = step($next, '3');
 $next = sim_next($xml);
 $xml = step($next, '123');
 $next = sim_next($xml);
@@ -734,7 +752,7 @@ ok(
     substr($xml, 0, 320)
 );
 ok(str_contains($xml, 'Please press a key now.'), 'gather carries the short cue');
-ok(str_contains($xml, 'input="dtmf"'), 'menu gather uses DTMF');
+ok(!str_contains($xml, 'input='), 'menu gather uses keypad (input omitted)');
 $next = sim_next($xml);
 ok($next['step'] === 'menu', 'menu gather posts back to the menu');
 
@@ -769,7 +787,7 @@ $next = sim_next($xml);
 $xml = step($next, '1'); // first start week
 $next = sim_next($xml);
 $xml = step($next, '1'); // auto-renew on -> name
-ok(str_contains($xml, 'input="speech"'), 'name gather asks by speech');
+ok(str_contains($xml, 'input="dtmf speech"'), 'name gather collects keypad and speech');
 $next = sim_next($xml);
 $xml = step($next, null, 'yossi testman');
 $texts = sim_texts($xml);
@@ -805,21 +823,27 @@ $next = sim_next($xml);
 $xml = step($next, null, 'skip'); // no promo -> quote + card
 ok(str_contains($xml, 's_card_num'), 'card number gather reached', substr($xml, 0, 160));
 
-// (a) the retry message for a short card number sits INSIDE the gather.
+// (a) the retry message for a wrong length answer sits INSIDE the gather.
 Config::set('ivr.log_card_debug', true);
 $mark = $logMark();
 $next = sim_next($xml);
-$xml = step($next, '123'); // far too short -> retry
+$xml = step($next, '123'); // wrong length -> retry
 ok(
-    preg_match('/<Gather[^>]*>(?:(?!<\/Gather>).)*That card number was not complete/s', $xml) === 1,
+    preg_match('/<Gather[^>]*>(?:(?!<\/Gather>).)*That does not look right/s', $xml) === 1,
     'card retry Say is inside the Gather',
     substr($xml, 0, 300)
 );
 ok(substr_count($xml, '<Say') === 1, 'card retry response has exactly one Say', $xml);
 
-// (b) a 16-digit card number is accepted and moves to the expiry.
+// (b) the number is asked in parts with exact digit counts.
 $next = sim_next($xml);
-$xml = step($next, '4111111111111111');
+$xml = step($next, '16');
+ok(str_contains($xml, 'numDigits="4"'), 'first part gathers four digits', substr($xml, 0, 200));
+ok(stripos(sim_texts($xml), 'first four') !== false, 'first part names the part', sim_texts($xml));
+foreach (['4111', '1111', '1111', '1111'] as $i => $part) {
+    $next = sim_next($xml);
+    $xml = step($next, $part);
+}
 ok(str_contains($xml, 's_card_exp'), '16-digit card number accepted', substr($xml, 0, 160));
 
 // (c) the debug log records metadata only, never the card values.
@@ -857,7 +881,7 @@ $xml = entry('index', ['NmsAni' => '15550001414', 'OrigCallID' => 'call-61']);
 ok(substr_count($xml, '<Say') === 1, 'setting off: prompt + cue still one Say', $xml);
 Config::set('ivr.say_inside_gather', true);
 
-scenario('Keypad fallback and pound-terminated card entry');
+scenario('Keypad fallback and four-part card entry');
 
 // (a) an empty answer at a speech ZIP gather falls back to a keypad gather.
 $xml = entry('index', ['NmsAni' => '15550001515', 'OrigCallID' => 'call-70']);
@@ -873,7 +897,7 @@ $xml = confirm_yes($xml);
 $texts = sim_texts($xml);
 ok(str_contains($texts, '6 Months'), 'keypad ZIP flows on to the plans', $texts);
 
-// (b) the card number gather takes variable length + pound.
+// (b) the card number is collected in exact-count parts.
 $xml = entry('signup', ['NmsAni' => '15550001516', 'OrigCallID' => 'call-71']);
 $next = sim_next($xml);
 $xml = step($next, '5551234567'); // phone
@@ -896,11 +920,26 @@ $next = sim_next($xml);
 $xml = step($next); // no apartment
 $next = sim_next($xml);
 $xml = step($next, null, 'skip'); // no promo -> quote + card
-ok(stripos(sim_texts($xml), 'press pound') !== false, 'card prompt asks for pound', sim_texts($xml));
-ok(!str_contains($xml, 'numDigits='), 'card number gather does not demand an exact digit count', $xml);
+ok(str_contains($xml, 'numDigits="2"'), 'card entry starts with the two digit length', $xml);
 $next = sim_next($xml);
-$xml = step($next, '4111111111111111#'); // 16 digits + pound
-ok(str_contains($xml, 's_card_exp'), 'pound-terminated card number accepted', substr($xml, 0, 160));
+$xml = step($next, '16');
+ok(stripos(sim_texts($xml), 'first four') !== false, 'card prompt names the part', sim_texts($xml));
+ok(str_contains($xml, 'numDigits="4"'), 'each part gather has an exact digit count', $xml);
+foreach (['4111', '1111', '1111', '1111'] as $i => $part) {
+    $next = sim_next($xml);
+    $xml = step($next, $part);
+}
+ok(str_contains($xml, 's_card_exp'), 'four-part card number accepted', substr($xml, 0, 160));
+
+scenario('Gather input-attribute grammar and portal defaults');
+
+ok(\App\Config::gatherInput('ask_zip') === 'dtmf speech', 'ask_zip default collects both');
+ok(\App\Config::gatherInput('ask_name') === 'dtmf speech', 'ask_name default collects both');
+ok(\App\Config::gatherInput('ask_card_number') === '', 'keypad scripts omit the input attribute');
+ok(\App\Config::scriptInputMode('ask_card_zip') === 'dtmf', 'keypad scripts default to keypad mode');
+ok(\App\Config::scriptInputMode('ask_promo') === 'both', 'speech scripts default to both mode');
+$xml = entry('index', ['NmsAni' => '15550001616', 'OrigCallID' => 'call-80']);
+ok(!str_contains($xml, 'input="dtmf"'), 'no gather ever writes input="dtmf"', $xml);
 
 scenario('Version');
 ok(preg_match('/^\d+\.\d+\.\d+$/', \App\Config::VERSION) === 1, 'Config::VERSION is a version string', \App\Config::VERSION);

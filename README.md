@@ -64,22 +64,38 @@ default; set *Action URL base* in Settings if you need an absolute base.
 
 ## Speech vs keypad input
 
-Per requirement, **speech input is used only for: street address, ZIP
-code, name, and promo code**. Everything else is DTMF: menu choices,
-phone numbers, one-time codes, card number / expiry / security code /
-billing ZIP, yes-no confirmations.
+Every `<Gather>` carries exactly one of these input forms (the portal's
+Scripts tab has a **dropdown per question** — Keypad / Speech / Keypad +
+speech — and the shipped defaults follow the requirement that speech is
+used for address, ZIP, name and promo, with everything else on the
+keypad):
+
+| `input=` value | Meaning | Default for |
+|---|---|---|
+| *(attribute omitted)* | keypad (DTMF) — the switch default | menus, phone, codes, confirmations, card fields |
+| `input="dtmf speech"` | both | ZIP, name, street, apartment, promo |
+| `input="speech"` | speech only | (set via the dropdown when wanted) |
+
+`input="dtmf"` is **never** written; for keypad the attribute is simply
+omitted.
+
+**Card entry works in exact-count parts** (this switch completes a
+Gather only when exactly `numDigits` arrive, so a pause or pound ending
+can never finish a collect): first the caller enters **how many digits
+the card has** as two digits (13–19), then the digits in balanced groups
+of up to four — *first four / next four / next four / last four* for a
+16-digit card. The security code is likewise split: *press 3 or 4* for
+its length, then the exact-length code. This is what makes card entry
+work on a switch where a 19-digit `numDigits` never completes.
 
 **Every speech-collected value is read back and confirmed** before it is
 used: *"That's Yossi Testman, is that correct? Press 1 for yes, press 2
 for no."* Press 1 continues; press 2 says *"No problem."* and repeats the
 question. A ZIP carried over from a quote (already confirmed there) is
-not asked again. ZIP questions can be answered by voice **or keypad**:
-the switch's speech branch drops DTMF (and `input="dtmf speech"` is not
-a NetSapiens value), so an empty answer alternates the prompt to a
-5-digit keypad gather and back. Card number and security code use
-variable-length keypad collects — **press pound when finished** — since
-`numDigits` on this switch demands an exact digit count (a 16-digit card
-can never satisfy `numDigits="19"`).
+not asked again. ZIP questions can be answered by voice **or keypad**
+(`input="dtmf speech"`); if your switch drops DTMF in its speech branch,
+an empty answer alternates the prompt to a pure 5-digit keypad gather
+and back.
 
 Speech gathers use Deepgram smart formatting (`smartFormat`, `numerals`)
 and the app normalises the transcripts further:
@@ -125,11 +141,14 @@ presses are not lost; **before the gather** plays the messages first.
 Either way a prompt group is emitted as a **single `<Say>`** — NetSapiens
 plays only the first `<Say>` it finds, so welcome + menu + cue (or retry
 + prompt + cue) are merged into one element and the whole prompt is
-heard. Card gathers take their time: the card number gather allows 30
-seconds to enter up to 19 digits (16-digit cards included).
+heard. Card entry is asked in exact-count parts (length first, then
+groups of up to four digits), so the switch's strict `numDigits`
+completes every collect.
 
 The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
-as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
+as `{company}`, `{amount}`, `{card}`, `{part}`) and has a **dropdown per
+question** for its input mode (Keypad / Speech / Keypad + speech) with
+the defaults preset. Clear a box to restore its default.
 
 ## Safety and privacy rules (enforced in code)
 

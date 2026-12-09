@@ -142,7 +142,6 @@ final class Ivr
     public static function menuGather(array $state, string $flow, string $step, string $prompt): string
     {
         return self::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf',
             'numDigits' => '1',
             'timeout' => '20',
             'digitEndTimeout' => '2',

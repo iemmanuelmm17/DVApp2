@@ -12,6 +12,28 @@ final class Config
     /** App version shown in the admin portal and README. */
     public const VERSION = '1.1.0';
 
+    /**
+     * Default gather input mode per script: 'dtmf' (keypad - the
+     * attribute is omitted since that is the switch default), 'speech',
+     * or 'both' (input="dtmf speech"). Scripts not listed default to
+     * 'dtmf'; the portal Scripts tab exposes a dropdown per script.
+     */
+    public const DEFAULT_SCRIPT_INPUT = [
+        'verify_ask_phone' => 'dtmf',
+        'ask_zip' => 'both',
+        'zip_not_served' => 'both',
+        'ask_name' => 'both',
+        'ask_street' => 'both',
+        'ask_apt' => 'both',
+        'ask_promo' => 'both',
+        'ask_card_length' => 'dtmf',
+        'ask_card_number' => 'dtmf',
+        'ask_card_expiry' => 'dtmf',
+        'ask_card_cvv_size' => 'dtmf',
+        'ask_card_cvv' => 'dtmf',
+        'ask_card_zip' => 'dtmf',
+    ];
+
     /** Default spoken prompts ("scripts"). Editable in the portal. */
     public const DEFAULT_SCRIPTS = [
         'welcome' => 'Thank you for calling {company}.',
@@ -57,9 +79,11 @@ final class Config
         'ask_street' => 'Please say the street address, including the house number.',
         'ask_apt' => 'Please say the apartment or suite, or say skip if there is none.',
         'ask_promo' => 'If you have a promotion code, say it now, or say skip.',
-        'ask_card_number' => 'Please enter your card number using the keypad, then press pound.',
+        'ask_card_length' => 'Most cards have 16 digits. Enter the number of digits on your card as two digits, from 13 to 19.',
+        'ask_card_number' => 'Please enter the {part} digits of your card number.',
         'ask_card_expiry' => 'Please enter the expiration as two digit month and two digit year, for example zero nine twenty nine.',
-        'ask_card_cvv' => 'Please enter the security code from the back of the card, then press pound.',
+        'ask_card_cvv_size' => 'If your security code has three digits, press 3. If it has four digits, press 4.',
+        'ask_card_cvv' => 'Please enter the security code from the back of the card.',
         'ask_card_zip' => 'Please say the billing zip code for the card.',
         'confirm_charge' => 'To confirm, press 1 to charge {amount} to your {card}. Press 2 to cancel.',
         'quote_total' => 'Your total today is {amount}.',
@@ -234,6 +258,27 @@ final class Config
             $text = str_replace('{' . $name . '}', (string)$value, $text);
         }
         return $text;
+    }
+
+    /** Gather input mode for one script: 'dtmf', 'speech', or 'both'. */
+    public static function scriptInputMode(string $key): string
+    {
+        $map = (array)self::get('script_input', []);
+        $mode = (string)($map[$key] ?? '');
+        if ($mode === '') {
+            $mode = (string)(self::DEFAULT_SCRIPT_INPUT[$key] ?? 'dtmf');
+        }
+        return in_array($mode, ['dtmf', 'speech', 'both'], true) ? $mode : 'dtmf';
+    }
+
+    /** The <Gather input="..."> value for a script ('' = omit; keypad is the switch default). */
+    public static function gatherInput(string $key): string
+    {
+        return match (self::scriptInputMode($key)) {
+            'both' => 'dtmf speech',
+            'speech' => 'speech',
+            default => '',
+        };
     }
 
     /** Whether the admin password is still the initial one. */

@@ -558,7 +558,7 @@ final class SignupFlow extends Base
         }
 
         $state['step'] = 's_card_num';
-        $out .= "\n" . self::cardNumberGather($state, 'signup', 's_card_num');
+        $out .= "\n" . self::cardLengthGather($state, 'signup', 's_card_num');
         return $out;
     }
 
@@ -634,7 +634,7 @@ final class SignupFlow extends Base
         if ($digit === '9') {
             Ivr::clearRetry($state, 's_cardpick');
             $state['step'] = 's_card_num';
-            return self::cardNumberGather($state, 'signup', 's_card_num');
+            return self::cardLengthGather($state, 'signup', 's_card_num');
         }
         $index = (int)$digit - 1;
         if ($digit !== '' && isset($cards[$index])) {
@@ -837,14 +837,14 @@ final class SignupFlow extends Base
                 if ($mode === 'customer') {
                     $out .= "\n" . self::savedCardPicker($state);
                 } else {
-                    $out .= "\n" . self::cardNumberGather($state, 'signup', 's_card_num');
+                    $out .= "\n" . self::cardLengthGather($state, 'signup', 's_card_num');
                 }
                 return $out;
 
             case 'card_invalid':
                 $state['step'] = 's_card_num';
                 return Ivr::say(Ivr::errorSpeech($error, 'That card could not be saved.')) . "\n"
-                    . self::cardNumberGather($state, 'signup', 's_card_num');
+                    . self::cardLengthGather($state, 'signup', 's_card_num');
 
             case 'customer_exists':
                 // Never merge accounts from signup - verify first.

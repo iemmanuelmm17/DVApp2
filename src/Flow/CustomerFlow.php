@@ -266,7 +266,6 @@ final class CustomerFlow extends Base
         }
         $out .= "\n" . Ivr::say(Config::script('verify_code_prompt'));
         $out .= "\n" . Ivr::gatherPrompt($state, 'customer', 'v_code', [
-            'input' => 'dtmf',
             'numDigits' => '6',
             'timeout' => '10',
             'digitEndTimeout' => '3',
@@ -291,8 +290,7 @@ final class CustomerFlow extends Base
             if (Ivr::canRetry($state, 'v_code')) {
                 $state['step'] = 'v_code';
                 return Ivr::say(Config::script('invalid_input')) . "\n" . Ivr::gatherPrompt($state, 'customer', 'v_code', [
-                    'input' => 'dtmf',
-                    'numDigits' => '6',
+                            'numDigits' => '6',
                     'timeout' => '10',
                     'digitEndTimeout' => '3',
                 ], Config::script('verify_code_prompt'));
@@ -317,8 +315,7 @@ final class CustomerFlow extends Base
                 $msg .= ' ' . $left . ' ' . ($left === 1 ? 'try' : 'tries') . ' left.';
             }
             return Ivr::say($msg) . "\n" . Ivr::gatherPrompt($state, 'customer', 'v_code', [
-                'input' => 'dtmf',
-                'numDigits' => '6',
+                    'numDigits' => '6',
                 'timeout' => '10',
                 'digitEndTimeout' => '3',
             ], Config::script('verify_code_prompt'));
@@ -945,7 +942,7 @@ final class CustomerFlow extends Base
         if ($digit === '9') {
             Ivr::clearRetry($state, 'c_card_choose');
             $state['step'] = 'c_card_num';
-            return self::cardNumberGather($state, 'customer', 'c_card_num');
+            return self::cardLengthGather($state, 'customer', 'c_card_num');
         }
         $index = (int)$digit - 1;
         if ($digit !== '' && isset($cards[$index])) {
@@ -1048,7 +1045,7 @@ final class CustomerFlow extends Base
             if ($code === 'card_invalid' && !isset($payload['card_id'])) {
                 $state['step'] = 'c_card_num';
                 return Ivr::say(Ivr::errorSpeech($result['error'])) . "\n"
-                    . self::cardNumberGather($state, 'customer', 'c_card_num');
+                    . self::cardLengthGather($state, 'customer', 'c_card_num');
             }
             $back = $purpose === 'cards_menu' ? 'c_cards_menu' : 'c_menu';
             return Ivr::sayTo(Ivr::errorSpeech($result['error'] ?? []), Ivr::actionUrl($state, 'customer', $back));
@@ -1139,7 +1136,7 @@ final class CustomerFlow extends Base
             Ivr::clearRetry($state, 'c_ren_cardask');
             $state['data']['pick_purpose'] = 'renew';
             $state['step'] = 'c_card_num';
-            return self::cardNumberGather($state, 'customer', 'c_card_num');
+            return self::cardLengthGather($state, 'customer', 'c_card_num');
         }
         if ($digit === '2') {
             Ivr::clearRetry($state, 'c_ren_cardask');
@@ -1323,7 +1320,7 @@ final class CustomerFlow extends Base
                 Ivr::clearRetry($state, 'c_cards_menu');
                 $state['data']['pick_purpose'] = 'cards_menu';
                 $state['step'] = 'c_card_num';
-                return self::cardNumberGather($state, 'customer', 'c_card_num');
+                return self::cardLengthGather($state, 'customer', 'c_card_num');
 
             case '3':
                 if (($gate = self::featureGate($state, 'update_card', 'customer', 'c_cards_menu')) !== null) {
