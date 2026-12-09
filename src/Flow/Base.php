@@ -119,7 +119,7 @@ abstract class Base
     protected static function zipGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf speech',
+            'input' => 'speech',
             'numDigits' => '5',
             'timeout' => '15',
             'digitEndTimeout' => '3',
@@ -142,11 +142,48 @@ abstract class Base
             . ' Press 0 to go back to ' . $backLabel . ', or enter another zip code.');
     }
 
+    /** ZIP by keypad (the switch drops DTMF in its speech branch). */
+    protected static function zipKeypadGather(array $state, string $flow, string $step, string $prompt = ''): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'dtmf',
+            'numDigits' => '5',
+            'timeout' => '15',
+            'digitEndTimeout' => '3',
+        ], $prompt !== '' ? $prompt : 'Please press the five digit zip code on your keypad.');
+    }
+
+    /**
+     * ZIP re-ask that collects BOTH ways: an empty answer alternates
+     * between the speech gather and the keypad gather (the switch's
+     * speech branch ignores DTMF, so one gather cannot take both).
+     */
+    protected static function zipRetryGather(array &$state, string $flow, string $step, string $prefix, bool $emptyInput, string $backLabel = ''): string
+    {
+        if ($emptyInput) {
+            $state['data']['zip_keypad'] = empty($state['data']['zip_keypad']);
+        }
+        $keypad = !empty($state['data']['zip_keypad']);
+        if ($backLabel !== '') {
+            $prompt = Config::script('zip_not_served')
+                . ' Press 0 to go back to ' . $backLabel . ', or enter another zip code.';
+            $prefix = '';
+        } elseif ($keypad) {
+            $prompt = 'Please press the five digit zip code on your keypad.';
+        } else {
+            $prompt = Config::script('ask_zip');
+        }
+        $gather = $keypad
+            ? self::zipKeypadGather($state, $flow, $step, $prompt)
+            : self::zipGather($state, $flow, $step, $prompt);
+        return $prefix !== '' ? Ivr::say($prefix) . "\n" . $gather : $gather;
+    }
+
     /** Name gather (speech only). */
     protected static function nameGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf speech',
+            'input' => 'speech',
             'timeout' => '10',
             'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
@@ -159,7 +196,7 @@ abstract class Base
     protected static function streetGather(array $state, string $flow, string $step, string $prompt = ''): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf speech',
+            'input' => 'speech',
             'timeout' => '12',
             'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
@@ -172,7 +209,7 @@ abstract class Base
     protected static function aptGather(array $state, string $flow, string $step): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf speech',
+            'input' => 'speech',
             'timeout' => '10',
             'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
@@ -185,7 +222,7 @@ abstract class Base
     protected static function promoGather(array $state, string $flow, string $step): string
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
-            'input' => 'dtmf speech',
+            'input' => 'speech',
             'timeout' => '10',
             'digitEndTimeout' => '3',
             'language' => (string)Config::get('ivr.language', 'en-US'),
@@ -199,7 +236,6 @@ abstract class Base
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
-            'numDigits' => '19',
             'timeout' => '30',
             'digitEndTimeout' => '3',
         ], Config::script('ask_card_number'));
@@ -230,7 +266,6 @@ abstract class Base
     {
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
-            'numDigits' => '4',
             'timeout' => '15',
             'digitEndTimeout' => '3',
         ], Config::script('ask_card_cvv'));

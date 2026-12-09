@@ -79,19 +79,19 @@ final class PromoFlow extends Base
             if (Format::digits($input->value) === '0' && !empty($state['data']['zip_no_service'])) {
                 unset($state['data']['zip_no_service']);
                 Ivr::clearRetry($state, 'p_zip');
+        unset($state['data']['zip_keypad']);
                 $return = $state['data']['promo_return'] ?? ['flow' => 'main', 'step' => 'menu'];
                 return Ivr::say('No problem.') . "\n" . Ivr::goto($state, (string)$return['flow'], (string)$return['step']);
             }
             if (Ivr::canRetry($state, 'p_zip')) {
                 $state['step'] = 'p_zip';
-                if (!empty($state['data']['zip_no_service'])) {
-                    return self::zipNoServiceGather($state, 'promo', 'p_zip', 'the menu');
-                }
-                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'promo', 'p_zip');
+                return self::zipRetryGather($state, 'promo', 'p_zip', self::retryPrefix($state),
+                    trim($input->value) === '', !empty($state['data']['zip_no_service']) ? 'the menu' : '');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'p_zip');
+        unset($state['data']['zip_keypad']);
         $confirm = self::sayConfirm($state, 'promo', 'p_zip', $input->value, Format::spell($zip));
         if ($confirm !== null) {
             return $confirm;

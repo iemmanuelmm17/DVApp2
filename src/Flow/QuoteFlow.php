@@ -47,18 +47,18 @@ final class QuoteFlow extends Base
             if (Format::digits($input->value) === '0' && !empty($state['data']['zip_no_service'])) {
                 unset($state['data']['zip_no_service']);
                 Ivr::clearRetry($state, 'q_zip');
+        unset($state['data']['zip_keypad']);
                 return Ivr::say('No problem.') . "\n" . Ivr::goto($state, 'main', 'menu');
             }
             if (Ivr::canRetry($state, 'q_zip')) {
                 $state['step'] = 'q_zip';
-                if (!empty($state['data']['zip_no_service'])) {
-                    return self::zipNoServiceGather($state, 'quote', 'q_zip', 'the main menu');
-                }
-                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'quote', 'q_zip');
+                return self::zipRetryGather($state, 'quote', 'q_zip', self::retryPrefix($state),
+                    trim($input->value) === '', !empty($state['data']['zip_no_service']) ? 'the main menu' : '');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'q_zip');
+        unset($state['data']['zip_keypad']);
         $confirm = self::sayConfirm($state, 'quote', 'q_zip', $input->value, Format::spell($zip));
         if ($confirm !== null) {
             return $confirm;

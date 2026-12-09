@@ -155,19 +155,19 @@ final class SignupFlow extends Base
             if (Format::digits($value) === '0' && !empty($state['data']['zip_no_service'])) {
                 unset($state['data']['zip_no_service']);
                 Ivr::clearRetry($state, 's_zip');
+        unset($state['data']['zip_keypad']);
                 $back = self::mode($state) === 'customer' ? ['customer', 'c_menu'] : ['main', 'menu'];
                 return Ivr::say('No problem.') . "\n" . Ivr::goto($state, $back[0], $back[1]);
             }
             if (Ivr::canRetry($state, 's_zip')) {
                 $state['step'] = 's_zip';
-                if (!empty($state['data']['zip_no_service'])) {
-                    return self::zipNoServiceGather($state, 'signup', 's_zip', self::zipBackLabel($state));
-                }
-                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'signup', 's_zip');
+                return self::zipRetryGather($state, 'signup', 's_zip', self::retryPrefix($state),
+                    trim($input->value) === '', !empty($state['data']['zip_no_service']) ? self::zipBackLabel($state) : '');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 's_zip');
+        unset($state['data']['zip_keypad']);
         $fromInput = trim($input->value) !== '';
         unset($state['data']['prefill_zip']);
         if ($fromInput) {

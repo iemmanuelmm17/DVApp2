@@ -73,9 +73,13 @@ billing ZIP, yes-no confirmations.
 used: *"That's Yossi Testman, is that correct? Press 1 for yes, press 2
 for no."* Press 1 continues; press 2 says *"No problem."* and repeats the
 question. A ZIP carried over from a quote (already confirmed there) is
-not asked again. Speech gathers are `input="dtmf speech"` — the caller
-can **say the answer or press it on the keypad** (ZIP gathers accept
-5-digit keypad entry).
+not asked again. ZIP questions can be answered by voice **or keypad**:
+the switch's speech branch drops DTMF (and `input="dtmf speech"` is not
+a NetSapiens value), so an empty answer alternates the prompt to a
+5-digit keypad gather and back. Card number and security code use
+variable-length keypad collects — **press pound when finished** — since
+`numDigits` on this switch demands an exact digit count (a 16-digit card
+can never satisfy `numDigits="19"`).
 
 Speech gathers use Deepgram smart formatting (`smartFormat`, `numerals`)
 and the app normalises the transcripts further:

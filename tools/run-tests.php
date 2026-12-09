@@ -128,7 +128,7 @@ ok(str_contains($xml, 'input="dtmf"'), 'menu uses DTMF');
 $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 ok(str_contains(sim_texts($xml), 'say the five digit zip code') || str_contains($xml, 'q_zip'), 'quote flow asks for ZIP (speech)', sim_texts($xml));
-ok(str_contains($xml, 'input="dtmf speech"'), 'ZIP gather collects speech and keypad');
+ok(str_contains($xml, 'input="speech"'), 'ZIP asks by speech');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'one one two one nine');
@@ -175,7 +175,7 @@ ok(str_contains($xml, 's_phone'), 'signup asks for phone first');
 $next = sim_next($xml);
 $xml = step($next, '3475550123');
 ok(str_contains($xml, 's_zip'), 'then asks for ZIP (speech)');
-ok(str_contains($xml, 'input="dtmf speech"'), 'ZIP gather collects speech and keypad');
+ok(str_contains($xml, 'input="speech"'), 'ZIP asks by speech');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'the zip is 1 1 2 1 9');
@@ -769,7 +769,7 @@ $next = sim_next($xml);
 $xml = step($next, '1'); // first start week
 $next = sim_next($xml);
 $xml = step($next, '1'); // auto-renew on -> name
-ok(str_contains($xml, 'input="dtmf speech"'), 'name gather collects speech and keypad');
+ok(str_contains($xml, 'input="speech"'), 'name gather asks by speech');
 $next = sim_next($xml);
 $xml = step($next, null, 'yossi testman');
 $texts = sim_texts($xml);
@@ -856,6 +856,51 @@ Config::set('ivr.say_inside_gather', false);
 $xml = entry('index', ['NmsAni' => '15550001414', 'OrigCallID' => 'call-61']);
 ok(substr_count($xml, '<Say') === 1, 'setting off: prompt + cue still one Say', $xml);
 Config::set('ivr.say_inside_gather', true);
+
+scenario('Keypad fallback and pound-terminated card entry');
+
+// (a) an empty answer at a speech ZIP gather falls back to a keypad gather.
+$xml = entry('index', ['NmsAni' => '15550001515', 'OrigCallID' => 'call-70']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next); // nothing said, nothing pressed
+ok(stripos(sim_texts($xml), 'keypad') !== false, 'keypad fallback offered for the ZIP', sim_texts($xml));
+ok(str_contains($xml, 'numDigits="5"'), 'fallback gather collects five keypad digits');
+$next = sim_next($xml);
+$xml = step($next, '11219'); // ZIP by keypad
+$xml = confirm_yes($xml);
+$texts = sim_texts($xml);
+ok(str_contains($texts, '6 Months'), 'keypad ZIP flows on to the plans', $texts);
+
+// (b) the card number gather takes variable length + pound.
+$xml = entry('signup', ['NmsAni' => '15550001516', 'OrigCallID' => 'call-71']);
+$next = sim_next($xml);
+$xml = step($next, '5551234567'); // phone
+$next = sim_next($xml);
+$xml = step($next, null, '1 1 2 1 9'); // spoken ZIP
+$xml = confirm_yes($xml);
+$next = sim_next($xml);
+$xml = step($next, '1'); // first plan
+$next = sim_next($xml);
+$xml = step($next, '1'); // first start week
+$next = sim_next($xml);
+$xml = step($next, '1'); // auto-renew on
+$next = sim_next($xml);
+$xml = step($next, null, 'yossi testman');
+$xml = confirm_yes($xml);
+$next = sim_next($xml);
+$xml = step($next, null, 'twelve fifty fiftieth street');
+$xml = confirm_yes($xml);
+$next = sim_next($xml);
+$xml = step($next); // no apartment
+$next = sim_next($xml);
+$xml = step($next, null, 'skip'); // no promo -> quote + card
+ok(stripos(sim_texts($xml), 'press pound') !== false, 'card prompt asks for pound', sim_texts($xml));
+ok(!str_contains($xml, 'numDigits='), 'card number gather does not demand an exact digit count', $xml);
+$next = sim_next($xml);
+$xml = step($next, '4111111111111111#'); // 16 digits + pound
+ok(str_contains($xml, 's_card_exp'), 'pound-terminated card number accepted', substr($xml, 0, 160));
 
 scenario('Version');
 ok(preg_match('/^\d+\.\d+\.\d+$/', \App\Config::VERSION) === 1, 'Config::VERSION is a version string', \App\Config::VERSION);
