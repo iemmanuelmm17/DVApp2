@@ -118,7 +118,7 @@ function portal_footer(): void
 {
     ?>
 </main>
-<footer class="foot">Dee Voch Phone IVR · NetSapiens Web Responder · Card data is never stored or shown here.</footer>
+<footer class="foot">Dee Voch Phone IVR v<?= portal_e(\App\Config::VERSION) ?> · NetSapiens Web Responder · Card data is never stored or shown here.</footer>
 </body>
 </html>
     <?php

@@ -1,5 +1,7 @@
 # Dee Voch Phone IVR
 
+**Version 1.1.0** (`App\Config::VERSION`, shown in the admin portal footer).
+
 A phone self-service application for Dee Voch subscriptions, built as a
 **NetSapiens Web Responder** in **PHP 8.5**. Callers manage their account
 by speech and keypad: verify by one-time code, review subscriptions,
@@ -64,8 +66,14 @@ default; set *Action URL base* in Settings if you need an absolute base.
 
 Per requirement, **speech input is used only for: street address, ZIP
 code, name, and promo code**. Everything else is DTMF: menu choices,
-phone numbers, one-time codes, card number / expiry / security code,
-yes-no confirmations.
+phone numbers, one-time codes, card number / expiry / security code /
+billing ZIP, yes-no confirmations.
+
+**Every speech-collected value is read back and confirmed** before it is
+used: *"That's Yossi Testman, is that correct? Press 1 for yes, press 2
+for no."* Press 1 continues; press 2 says *"No problem."* and repeats the
+question. A ZIP carried over from a quote (already confirmed there) is
+not asked again.
 
 Speech gathers use Deepgram smart formatting (`smartFormat`, `numerals`)
 and the app normalises the transcripts further:
@@ -105,9 +113,11 @@ inside the same XML response, so the caller never sits in a silent gap
 between two prompts. Every prompt ends with a short cue (*"Please press a
 key now."* / *"Please go ahead."*). The prompt `<Say>` placement is
 configurable (*Settings → Gather prompt placement*): **inside the
-gather** (the classic NetSapiens form, default) or **before the
-gather** — choose the latter if the switch drops keypad presses made
-while a prompt is still speaking.
+gather** (default) folds every prompt and retry message into the gather,
+so input is collected while the prompt is still speaking and keypad
+presses are not lost; **before the gather** plays the messages first.
+Card gathers take their time: the card number gather allows 30 seconds
+to enter up to 19 digits (16-digit cards included).
 
 The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
 as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
@@ -118,7 +128,11 @@ as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
 - Card numbers and security codes are **never spoken** (only type + last
   four), **never logged**, and **never saved in the clear**: between
   gather steps they are sealed with AES-256-GCM (`CardVault`) and are
-  scrubbed from the call state immediately after the API call.
+  scrubbed from the call state immediately after the API call. The
+  optional *Log card debug info* setting (*Settings*, off by default)
+  records metadata only — digit counts, brand, last four, validity — to
+  diagnose missing keypad digits; the card number and security code
+  values themselves are never written to any log.
 - One-time codes are never logged (logs are redacted).
 - A charge only happens after the caller hears the **exact amount and
   card** and presses **1**. `expected_total` / `expected_amount` is always

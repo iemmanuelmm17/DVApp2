@@ -109,6 +109,12 @@ function scenario(string $title): void
     echo "\n== {$title} ==\n";
 }
 
+/** Answer the speech-value confirmation ("That's ..., is that correct?") with 1 = yes. */
+function confirm_yes(string $xml): string
+{
+    return step(sim_next($xml), '1');
+}
+
 /* ------------------------------------------------------------------ */
 /* S1: main menu -> quotes / promos / terms                             */
 /* ------------------------------------------------------------------ */
@@ -126,6 +132,7 @@ ok(str_contains($xml, 'input="speech"'), 'ZIP collected by speech');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'one one two one nine');
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'Boro Park'), 'zone name spoken', $texts);
 ok(str_contains($texts, '6 Months'), 'plans listed', $texts);
@@ -137,8 +144,10 @@ $xml = step($next, '2'); // promo check
 ok(str_contains($xml, 'p_code'), 'promo flow starts');
 $next = sim_next($xml);
 $xml = step($next, null, 'chanukah twenty six');
+$xml = confirm_yes($xml); // confirm the spoken promo code
 $next = sim_next($xml);
 $xml = step($next, null, '11219');
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(str_contains($texts, '20 percent off'), 'promo discount spoken', $texts);
 ok(str_contains($texts, 'December 22, 2026'), 'promo end date spoken', $texts);
@@ -170,6 +179,7 @@ ok(str_contains($xml, 'input="speech"'), 'ZIP by speech');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'the zip is 1 1 2 1 9');
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'Boro Park'), 'zip resolved from speech words', $texts);
 ok(str_contains($texts, '1 Year'), 'plans offered', $texts);
@@ -186,12 +196,15 @@ ok(str_contains($xml, 's_name'), 'asks name (speech)');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'yossi testman');
+$xml = confirm_yes($xml); // confirm the spoken name
 $next = sim_next($xml);
 $xml = step($next, null, 'twelve fifty fiftieth street');
+$xml = confirm_yes($xml); // confirm the spoken street
 ok(str_contains($xml, 's_apt'), 'then apartment (speech)');
 
 $next = sim_next($xml);
 $xml = step($next, null, 'apartment three');
+$xml = confirm_yes($xml); // confirm the spoken apartment
 ok(str_contains($xml, 's_promo'), 'then promo (speech)');
 $next = sim_next($xml);
 $xml = step($next, null, 'skip');
@@ -207,7 +220,7 @@ $xml = step($next, '1229');
 $next = sim_next($xml);
 $xml = step($next, '123');
 $next = sim_next($xml);
-$xml = step($next, null, '1 1 2 1 9');
+$xml = step($next, '11219'); // billing ZIP by keypad
 
 $texts = sim_texts($xml);
 ok(str_contains($texts, '399 dollars'), 'confirm names exact amount', $texts);
@@ -292,13 +305,16 @@ $xml = step($next, '1'); // the active subscription
 ok(str_contains($xml, 'c_addr_zip'), 'asks new ZIP (speech)');
 $next = sim_next($xml);
 $xml = step($next, null, '1 1 2 1 9');
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'Brooklyn'), 'city confirmation', $texts);
 
 $next = sim_next($xml);
 $xml = step($next, null, 'twelve fifty fiftieth street');
+$xml = confirm_yes($xml); // confirm the spoken street
 $next = sim_next($xml);
 $xml = step($next, null, 'apt three');
+$xml = confirm_yes($xml); // confirm the spoken unit
 $texts = sim_texts($xml);
 ok(str_contains($texts, '50th Street'), 'street normalised', $texts);
 ok(str_contains($texts, 'Apartment 3'), 'unit normalised', $texts);
@@ -369,7 +385,7 @@ $xml = step($next, '1229');
 $next = sim_next($xml);
 $xml = step($next, '123');
 $next = sim_next($xml);
-$xml = step($next, null, '1 0 9 5 2');
+$xml = step($next, '10952'); // billing ZIP by keypad
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'Visa card ending 1 1 1 1'), 'new card confirmed on subscription', $texts);
 ok(str_contains($xml, 'c_ren_quote'), 'returns to renewal quote');
@@ -405,7 +421,7 @@ $xml = step($next, '1229');
 $next = sim_next($xml);
 $xml = step($next, '123');
 $next = sim_next($xml);
-$xml = step($next, null, '1 0 9 5 2');
+$xml = step($next, '10952'); // billing ZIP by keypad
 $texts = sim_texts($xml);
 ok(stripos($texts, 'saved') !== false, 'card saved', $texts);
 
@@ -480,7 +496,8 @@ $xml = entry('index', ['NmsAni' => '17185550199', 'NmsDnis' => '18005551234', 'O
 $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 $next = sim_next($xml);
-$xml = step($next, null, '11219'); // ZIP -> plans + q_menu
+$xml = step($next, null, '11219'); // ZIP -> confirm -> plans + q_menu
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $next = sim_next($xml);
 $xml = step($next, '2'); // promo check from the quote menu
 $next = sim_next($xml);
@@ -499,6 +516,7 @@ $xml = step($next, '3'); // quotes again
 $next = sim_next($xml);
 ok(str_contains($xml, 'q_zip') || stripos(sim_texts($xml), 'zip') !== false, 'second quote asks for ZIP again');
 $xml = step($next, null, '1 1 2 1 9');
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(str_contains($texts, '6 Months'), 'second quote lists plans again (not silent)', $texts);
 ok(str_contains($xml, 'q_menu'), 'second quote gathers a menu choice');
@@ -513,7 +531,8 @@ $xml = entry('signup', ['NmsAni' => '15550001111', 'OrigCallID' => 'call-21']);
 $next = sim_next($xml);
 $xml = step($next, '5551234567'); // phone (not an existing customer)
 $next = sim_next($xml);
-$xml = step($next, null, '11219'); // ZIP -> plan list
+$xml = step($next, null, '11219'); // ZIP -> confirm -> plan list
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $next = sim_next($xml);
 $xml = step($next, '1'); // first plan -> start week question
 $next = sim_next($xml);
@@ -559,6 +578,7 @@ $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 $next = sim_next($xml);
 $xml = step($next, null, '10001'); // ZIP by speech
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $next = sim_next($xml);
 ok($next['step'] === 'q_menu', 'quote list reached before signup');
 $xml = step($next, '1'); // sign up now (prefilled ZIP)
@@ -594,12 +614,15 @@ $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 $next = sim_next($xml);
 $xml = step($next, null, 'one zero nine five two'); // spoken ZIP (words)
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $next = sim_next($xml);
 $xml = step($next, '2'); // promo check from the quote menu
 $next = sim_next($xml);
 $xml = step($next, null, 'chanukah twenty six'); // spoken promo code (words)
+$xml = confirm_yes($xml); // confirm the spoken code
 $next = sim_next($xml);
 $xml = step($next, null, 'one zero nine five two'); // spoken ZIP: promo lookup fires now
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $delta = $newLogs($mark);
 ok(!str_contains($delta, 'one zero nine five two'), 'log_speech off: zip transcript not logged', $delta);
 ok(!str_contains($delta, 'chanukah twenty six'), 'log_speech off: promo transcript not logged', $delta);
@@ -616,6 +639,7 @@ $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 $next = sim_next($xml);
 $xml = step($next, null, 'one zero zero zero one'); // spoken ZIP (words)
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $delta = $newLogs($mark);
 ok(str_contains($xml, 'q_menu'), 'quote flow continues', $xml);
 ok(str_contains($delta, 'one zero zero zero one'), 'log_speech on: transcript logged', $delta);
@@ -631,8 +655,10 @@ $next = sim_next($xml);
 $xml = step($next, '2'); // promo check
 $next = sim_next($xml);
 $xml = step($next, null, 'chanukah twenty six');
+$xml = confirm_yes($xml); // confirm the spoken code
 $next = sim_next($xml);
 $xml = step($next, null, 'one one two one nine'); // ZIP: promo lookup fires now
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $delta = $newLogs($mark);
 ok(str_contains($delta, '/promos/{code}'), 'promo path logs the {code} placeholder', $delta);
 ok(!str_contains($delta, 'CHANUKAH26'), 'promo code never in logs, even with log_speech on', $delta);
@@ -652,6 +678,7 @@ $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 $next = sim_next($xml);
 $xml = step($next, '99999'); // ZIP outside all zones
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(stripos($texts, 'deliver to that zip code') !== false, 'we-dont-deliver script spoken', $texts);
 ok(stripos($texts, 'Press 0 to go back to the main menu, or enter another zip code') !== false, 'press 0 / another zip options offered', $texts);
@@ -670,8 +697,10 @@ $next = sim_next($xml);
 $xml = step($next, '3'); // quotes
 $next = sim_next($xml);
 $xml = step($next, '99999'); // not served
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $next = sim_next($xml);
 $xml = step($next, null, 'one one two one nine'); // another ZIP by speech
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(str_contains($texts, '6 Months'), 'another zip code accepted from the not-served prompt', $texts);
 
@@ -681,6 +710,7 @@ $next = sim_next($xml);
 $xml = step($next, '5551234567'); // phone
 $next = sim_next($xml);
 $xml = step($next, '99999'); // ZIP outside all zones
+$xml = confirm_yes($xml); // confirm the spoken ZIP
 $texts = sim_texts($xml);
 ok(stripos($texts, 'deliver to that zip code') !== false, 'signup: we-dont-deliver script spoken', $texts);
 ok(stripos($texts, 'Press 0 to go back to the main menu') !== false, 'signup: press 0 goes to the main menu', $texts);
@@ -719,6 +749,86 @@ Config::set('ivr.say_inside_gather', true);
 
 // Both placements keep the cue after the prompt.
 ok(strpos($xml, 'For your existing account') < strpos($xml, 'Please press a key now.'), 'cue always follows the prompt');
+
+/* ------------------------------------------------------------------ */
+/* S14: speech reconfirmation, Say inside gather, card debug, version   */
+/* ------------------------------------------------------------------ */
+
+scenario('Speech input is reconfirmed before use');
+
+// (a) the name is echoed back and confirmed with 1 = yes, 2 = no.
+$xml = entry('signup', ['NmsAni' => '15550001212', 'OrigCallID' => 'call-50']);
+$next = sim_next($xml);
+$xml = step($next, '5551234567'); // phone
+$next = sim_next($xml);
+$xml = step($next, null, '1 1 2 1 9'); // spoken ZIP
+$xml = confirm_yes($xml);
+$next = sim_next($xml);
+$xml = step($next, '1'); // first plan
+$next = sim_next($xml);
+$xml = step($next, '1'); // first start week
+$next = sim_next($xml);
+$xml = step($next, '1'); // auto-renew on -> name
+$next = sim_next($xml);
+$xml = step($next, null, 'yossi testman');
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'Yossi Testman, is that correct?'), 'name confirmation spoken', $texts);
+ok(str_contains($texts, 'Press 1 for yes, press 2 for no'), 'confirmation offers 1 yes / 2 no', $texts);
+ok(str_contains($xml, 'say_confirm'), 'confirmation gathers a key');
+
+// (b) press 2 = no: "No problem." and the question repeats.
+$next = sim_next($xml);
+$xml = step($next, '2');
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'No problem'), 'pressing 2 answers No problem', $texts);
+ok(stripos($texts, 'your name') !== false, 'name question repeated after no', $texts);
+ok(str_contains($xml, 's_name'), 're-ask stays on the name step');
+
+// (c) re-answer + 1 = yes proceeds to the street question.
+$next = sim_next($xml);
+$xml = step($next, null, 'chana leah');
+$next = sim_next($xml);
+$xml = step($next, '1');
+ok(str_contains($xml, 's_street'), 'confirmed name proceeds to the street', substr($xml, 0, 200));
+
+scenario('Card entry: 16 digits, retry Say inside gather, debug metadata');
+
+// Drive quickly to the card number step.
+$next = sim_next($xml);
+$xml = step($next, null, 'twelve fifty fiftieth street');
+$xml = confirm_yes($xml); // confirm the spoken street
+$next = sim_next($xml);
+$xml = step($next); // no apartment
+$next = sim_next($xml);
+$xml = step($next, null, 'skip'); // no promo -> quote + card
+ok(str_contains($xml, 's_card_num'), 'card number gather reached', substr($xml, 0, 160));
+
+// (a) the retry message for a short card number sits INSIDE the gather.
+Config::set('ivr.log_card_debug', true);
+$mark = $logMark();
+$next = sim_next($xml);
+$xml = step($next, '123'); // far too short -> retry
+ok(
+    preg_match('/<Gather[^>]*>(?:(?!<\/Gather>).)*That card number was not complete/s', $xml) === 1,
+    'card retry Say is inside the Gather',
+    substr($xml, 0, 300)
+);
+
+// (b) a 16-digit card number is accepted and moves to the expiry.
+$next = sim_next($xml);
+$xml = step($next, '4111111111111111');
+ok(str_contains($xml, 's_card_exp'), '16-digit card number accepted', substr($xml, 0, 160));
+
+// (c) the debug log records metadata only, never the card values.
+$delta = $newLogs($mark);
+ok(str_contains($delta, 'card-debug s_card_num input-digits=3'), 'card debug logs digit counts', $delta);
+ok(str_contains($delta, 'result=ok length=16'), 'card debug logs validity and length', $delta);
+ok(str_contains($delta, 'last4=1111'), 'card debug logs last four only', $delta);
+ok(!str_contains($delta, '4111111111111111'), 'card debug never logs the full card number', $delta);
+Config::set('ivr.log_card_debug', false);
+
+scenario('Version');
+ok(preg_match('/^\d+\.\d+\.\d+$/', \App\Config::VERSION) === 1, 'Config::VERSION is a version string', \App\Config::VERSION);
 
 /* ------------------------------------------------------------------ */
 

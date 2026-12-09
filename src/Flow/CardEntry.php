@@ -10,6 +10,10 @@
  *
  * Card fields are never stored or logged in the clear, never spoken back
  * beyond type + last four, and speech input is never accepted for them.
+ *
+ * Optional debug tracing (Config "log_card_debug") records METADATA only -
+ * digit counts, lengths, brand, last four, validity. The PAN and security
+ * code values themselves are never written to any log.
  */
 declare(strict_types=1);
 
@@ -20,9 +24,23 @@ use App\Config;
 use App\Format;
 use App\Input;
 use App\Ivr;
+use App\Log;
 
 trait CardEntry
 {
+    /**
+     * Debug trace for one card step (metadata only, gated by the
+     * log_card_debug setting - never any card values).
+     */
+    private static function cardDebug(string $step, Input $input, string $detail): void
+    {
+        if (!Config::get('ivr.log_card_debug', false)) {
+            return;
+        }
+        $in = $input->isNone() ? 0 : strlen(Format::digits($input->value));
+        Log::info('card-debug ' . $step . ' input-digits=' . $in . ' ' . $detail);
+    }
+
     /**
      * Collect the card number and gather the expiry.
      * Step: "{prefix}_num" -> "{nextStep}".
@@ -32,6 +50,7 @@ trait CardEntry
         $step = $prefix . '_num';
         $number = $input->isNone() ? null : Format::extractCardNumber($input->value);
         if ($number === null) {
+            self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
                 return Ivr::say('That card number was not complete. Please enter it again using the keypad.') . "\n"
@@ -40,6 +59,8 @@ trait CardEntry
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
+        self::cardDebug($step, $input, 'result=ok length=' . strlen($number)
+            . ' brand=' . Format::cardType($number) . ' last4=' . substr($number, -4));
 
         // Sealed immediately - never stored or logged in the clear.
         $state['data']['card_blob'] = CardVault::seal(['number' => $number]);
@@ -62,6 +83,7 @@ trait CardEntry
         $valid = strlen($digits) === 4 && $mm >= 1 && $mm <= 12 && $yy >= $nowY && ($yy > $nowY || $mm >= (int)date('n'));
 
         if (!$valid) {
+            self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
                 return Ivr::say('That expiration date does not look right. Please enter two digit month and two digit year.') . "\n"
@@ -70,6 +92,7 @@ trait CardEntry
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
+        self::cardDebug($step, $input, 'result=ok');
 
         $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
         $fields['expires'] = sprintf('%02d/%02d', $mm, $yy);
@@ -88,6 +111,7 @@ trait CardEntry
         $step = $prefix . '_cvv';
         $cvv = $input->isNone() ? '' : Format::digits($input->value);
         if (strlen($cvv) < 3 || strlen($cvv) > 4) {
+            self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
                 return Ivr::say('That security code was not complete. Please enter the three or four digits from the card.') . "\n"
@@ -96,19 +120,20 @@ trait CardEntry
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
+        self::cardDebug($step, $input, 'result=ok length=' . strlen($cvv));
 
         $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
         $fields['security_code'] = $cvv;
         $state['data']['card_blob'] = CardVault::seal($fields);
 
         $state['step'] = $nextStep;
-        return self::zipGather($state, $flow, $nextStep, Config::script('ask_card_zip'));
+        return self::cardZipGather($state, $flow, $nextStep);
     }
 
     /**
-     * Collect the billing ZIP and finish the collection: the sealed vault
-     * holds the fields and a safe label (type + last four only) is stored
-     * in $state['data']['card_label'].
+     * Collect the billing ZIP (keypad, like the card fields) and finish the
+     * collection: the sealed vault holds the fields and a safe label
+     * (type + last four only) is stored in $state['data']['card_label'].
      *
      * Returns retry/give-up XML, or null on success - the caller decides
      * what happens next (confirm, charge, put-on-subscription...).
@@ -118,14 +143,16 @@ trait CardEntry
         $step = $prefix . '_zip';
         $zip = $input->isNone() ? null : Format::extractZip($input->value);
         if ($zip === null) {
+            self::cardDebug($step, $input, 'result=invalid');
             if (Ivr::canRetry($state, $step)) {
                 $state['step'] = $step;
                 return Ivr::say(Config::script('invalid_input')) . "\n"
-                    . self::zipGather($state, $flow, $step, Config::script('ask_card_zip'));
+                    . self::cardZipGather($state, $flow, $step);
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, $step);
+        self::cardDebug($step, $input, 'result=ok');
 
         $fields = CardVault::open((string)($state['data']['card_blob'] ?? ''));
         $fields['zip'] = $zip;

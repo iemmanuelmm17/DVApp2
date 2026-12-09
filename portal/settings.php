@@ -64,6 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         Config::set('ivr.action_base', trim((string)($_POST['action_base'] ?? '')));
         Config::set('ivr.max_retries', max(1, min(10, (int)($_POST['max_retries'] ?? 3))));
         Config::set('ivr.log_speech', ($_POST['log_speech'] ?? 'on') === 'on');
+        Config::set('ivr.log_card_debug', ($_POST['log_card_debug'] ?? 'on') === 'on');
         Config::set('ivr.say_inside_gather', ($_POST['say_inside_gather'] ?? 'inside') === 'inside');
         Config::set('zip_lookup.url', trim((string)($_POST['zip_url'] ?? 'https://api.zippopotam.us/us/{zip}')));
         if (Config::save()) {
@@ -152,12 +153,19 @@ portal_header('Settings', 'settings');
         </select>
         <small>Off keeps speech transcripts — names, addresses — out of the logs. On writes them to <code>var/logs</code> for troubleshooting. Card numbers, security codes and one-time codes are always redacted, and API paths are always logged masked.</small>
       </label>
+      <label>Log card debug info
+        <select name="log_card_debug">
+          <option value="on" <?= Config::get('ivr.log_card_debug') ? 'selected' : '' ?>>On</option>
+          <option value="off" <?= !Config::get('ivr.log_card_debug') ? 'selected' : '' ?>>Off (recommended)</option>
+        </select>
+        <small>Troubleshooting metadata for card steps: how many digits arrived, brand, last four, validity. The card number and security code values themselves are never logged. Use this to diagnose missing keypad digits.</small>
+      </label>
       <label>Gather prompt placement
         <select name="say_inside_gather">
           <option value="inside" <?= Config::get('ivr.say_inside_gather', true) ? 'selected' : '' ?>>Prompt inside the gather</option>
           <option value="outside" <?= !Config::get('ivr.say_inside_gather', true) ? 'selected' : '' ?>>Prompt before the gather</option>
         </select>
-        <small>Inside is the classic NetSapiens form: the prompt plays while the gather listens. Choose “before” if your switch drops keypad presses made while a prompt is still speaking.</small>
+        <small>Inside folds every prompt and retry message into the gather, so input is collected while the prompt is still speaking. Choose “before” to play the messages before the gather opens.</small>
       </label>
     </div>
   </details>

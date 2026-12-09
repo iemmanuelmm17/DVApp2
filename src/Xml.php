@@ -12,6 +12,17 @@ final class Xml
     /** Wrap verbs in a <Response> document and send it. */
     public static function send(string $inner, bool $asResponse = true): string
     {
+        // Keep no prompt <Say> outside its <Gather>: anything spoken right
+        // before a gather moves inside it, so input is collected while the
+        // prompt is still being spoken (and digits pressed during it are
+        // not lost). Transition Says (with an action) never move.
+        if (Config::get('ivr.say_inside_gather', true)) {
+            $inner = preg_replace_callback(
+                '#((?:<Say\b(?![^>]*\baction=)[^>]*>.*?</Say>\s*)+)(<Gather\b[^>]*>)#s',
+                static fn (array $m): string => $m[2] . "\n" . rtrim($m[1]),
+                $inner
+            ) ?? $inner;
+        }
         $xml = $asResponse ? "<Response>" . $inner . "\n</Response>" : $inner;
         if (!headers_sent()) {
             header('Content-Type: text/xml; charset=utf-8');

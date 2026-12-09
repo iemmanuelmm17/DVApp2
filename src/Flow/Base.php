@@ -10,6 +10,7 @@ use App\Config;
 use App\Format;
 use App\Ivr;
 use App\Input;
+use App\Router;
 use App\Xml;
 use App\Zippopotam;
 
@@ -193,7 +194,7 @@ abstract class Base
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
             'numDigits' => '19',
-            'timeout' => '10',
+            'timeout' => '30',
             'digitEndTimeout' => '3',
         ], Config::script('ask_card_number'));
     }
@@ -203,9 +204,20 @@ abstract class Base
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
             'numDigits' => '4',
-            'timeout' => '10',
+            'timeout' => '15',
             'digitEndTimeout' => '3',
         ], Config::script('ask_card_expiry'));
+    }
+
+    /** Billing ZIP gather for card steps (keypad, like the card fields). */
+    protected static function cardZipGather(array $state, string $flow, string $step): string
+    {
+        return Ivr::gatherPrompt($state, $flow, $step, [
+            'input' => 'dtmf',
+            'numDigits' => '5',
+            'timeout' => '15',
+            'digitEndTimeout' => '3',
+        ], Config::script('ask_card_zip'));
     }
 
     protected static function cardCvvGather(array $state, string $flow, string $step): string
@@ -213,7 +225,7 @@ abstract class Base
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
             'numDigits' => '4',
-            'timeout' => '10',
+            'timeout' => '15',
             'digitEndTimeout' => '3',
         ], Config::script('ask_card_cvv'));
     }
@@ -235,9 +247,78 @@ abstract class Base
         return Ivr::gatherPrompt($state, $flow, $step, [
             'input' => 'dtmf',
             'numDigits' => '10',
-            'timeout' => '10',
+            'timeout' => '20',
             'digitEndTimeout' => '3',
         ], $prompt);
+    }
+
+    /* ---------------------------------------------------------------- */
+    /* Speech input confirmation                                         */
+    /* ---------------------------------------------------------------- */
+
+    /**
+     * Confirm a speech-collected value before it is used. Returns the
+     * confirmation gather XML, or null when the caller already confirmed
+     * it (press 1) and the handler may proceed with the value.
+     */
+    protected static function sayConfirm(array &$state, string $flow, string $step, string $rawInput, string $display): ?string
+    {
+        if (!empty($state['data']['say_ok'])) {
+            unset($state['data']['say_ok']);
+            return null;
+        }
+        $state['data']['say_check'] = [
+            'flow' => $flow,
+            'step' => $step,
+            'raw' => $rawInput,
+            'display' => $display,
+        ];
+        return Ivr::menuGather($state, $flow, 'say_confirm',
+            'That\'s ' . $display . ', is that correct? Press 1 for yes, press 2 for no.');
+    }
+
+    /** Shared say_confirm step: 1 = use the value, 2 = ask the question again. */
+    protected static function sayConfirmHandle(array &$state, Input $input): string
+    {
+        $check = $state['data']['say_check'] ?? null;
+        if (!is_array($check)) {
+            return Ivr::giveUp($state);
+        }
+        $flow = (string)$check['flow'];
+        $step = (string)$check['step'];
+        $digit = $input->isNone() ? '' : substr($input->value, -1);
+
+        if ($digit === '1') {
+            Ivr::clearRetry($state, 'say_confirm');
+            $state['data']['say_ok'] = true;
+            $state['flow'] = $flow;
+            $state['step'] = $step;
+            return Router::dispatch($state, new Input(Input::SPEECH, (string)$check['raw']));
+        }
+        if ($digit === '2') {
+            Ivr::clearRetry($state, 'say_confirm');
+            unset($state['data']['say_ok'], $state['data']['prefill_zip']);
+            $state['data']['say_reask'] = true;
+            $state['flow'] = $flow;
+            $state['step'] = $step;
+            return Router::dispatch($state, Input::none());
+        }
+        if (Ivr::canRetry($state, 'say_confirm')) {
+            return Ivr::say(Config::script('invalid_input')) . "\n" . Ivr::menuGather($state, $flow, 'say_confirm',
+                'That\'s ' . (string)$check['display'] . ', is that correct? Press 1 for yes, press 2 for no.');
+        }
+        return Ivr::giveUp($state);
+    }
+
+    /** Prefix when re-asking a speech question: "No problem." after "no". */
+    protected static function retryPrefix(array &$state): string
+    {
+        if (!empty($state['data']['say_reask'])) {
+            unset($state['data']['say_reask'], $state['data']['say_ok']);
+            return 'No problem.';
+        }
+        unset($state['data']['say_ok']);
+        return Config::script('invalid_input');
     }
 
     /** Yes/no gather: 1 = yes, 2 = no. */

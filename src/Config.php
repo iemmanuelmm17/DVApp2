@@ -9,6 +9,9 @@ namespace App;
 
 final class Config
 {
+    /** App version shown in the admin portal and README. */
+    public const VERSION = '1.1.0';
+
     /** Default spoken prompts ("scripts"). Editable in the portal. */
     public const DEFAULT_SCRIPTS = [
         'welcome' => 'Thank you for calling {company}.',
@@ -93,10 +96,14 @@ final class Config
             // addresses (PII). Turning this on writes them to var/logs
             // for troubleshooting; card data is always redacted.
             'log_speech' => false,
-            // true: the prompt <Say> is nested inside the <Gather>
-            // (classic NetSapiens form). false: the prompt is spoken
-            // before the gather opens - use when the switch drops
-            // keypad presses made while a nested prompt is speaking.
+            // Off by default: card-step troubleshooting metadata (digit
+            // counts, brand, last four, validity) in var/logs. Never the
+            // card number or security code values themselves.
+            'log_card_debug' => false,
+            // true: every prompt/retry <Say> before a <Gather> is folded
+            // inside the gather, so input is collected while the prompt
+            // speaks (digits pressed during it are not lost). false: the
+            // Says are spoken before the gather opens.
             'say_inside_gather' => true,
         ],
         'zip_lookup' => [

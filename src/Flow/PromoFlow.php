@@ -25,6 +25,7 @@ final class PromoFlow extends Base
         return match ($step) {
             'p_code' => self::code($state, $input),
             'p_zip' => self::zip($state, $input),
+            'say_confirm' => self::sayConfirmHandle($state, $input),
             default => self::start($state),
         };
     }
@@ -53,11 +54,15 @@ final class PromoFlow extends Base
         if ($code === null || strlen($code) < 2 || in_array($code, $skipCodes, true)) {
             if (Ivr::canRetry($state, 'p_code')) {
                 $state['step'] = 'p_code';
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::promoGather($state, 'promo', 'p_code');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::promoGather($state, 'promo', 'p_code');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'p_code');
+        $confirm = self::sayConfirm($state, 'promo', 'p_code', $input->value, Format::spell($code));
+        if ($confirm !== null) {
+            return $confirm;
+        }
 
         $state['data']['promo_code'] = $code;
         $state['step'] = 'p_zip';
@@ -82,11 +87,15 @@ final class PromoFlow extends Base
                 if (!empty($state['data']['zip_no_service'])) {
                     return self::zipNoServiceGather($state, 'promo', 'p_zip', 'the menu');
                 }
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'promo', 'p_zip');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'promo', 'p_zip');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'p_zip');
+        $confirm = self::sayConfirm($state, 'promo', 'p_zip', $input->value, Format::spell($zip));
+        if ($confirm !== null) {
+            return $confirm;
+        }
 
         $code = (string)($state['data']['promo_code'] ?? '');
         $client = Ivr::client($state);

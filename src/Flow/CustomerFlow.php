@@ -54,6 +54,7 @@ final class CustomerFlow extends Base
             'c_review_menu' => self::cReviewMenu($state, $input),
             'c_pick' => self::cPick($state, $input),
             'c_addr_zip' => self::addrZip($state, $input),
+            'say_confirm' => self::sayConfirmHandle($state, $input),
             'c_addr_street' => self::addrStreet($state, $input),
             'c_addr_apt' => self::addrApt($state, $input),
             'c_addr_confirm' => self::addrConfirm($state, $input),
@@ -692,11 +693,15 @@ final class CustomerFlow extends Base
                 if (!empty($state['data']['zip_no_service'])) {
                     return self::zipNoServiceGather($state, 'customer', 'c_addr_zip', 'the account menu');
                 }
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'customer', 'c_addr_zip');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'customer', 'c_addr_zip');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'c_addr_zip');
+        $confirm = self::sayConfirm($state, 'customer', 'c_addr_zip', $input->value, Format::spell($zip));
+        if ($confirm !== null) {
+            return $confirm;
+        }
 
         // Always confirm we serve the ZIP; zippopotam adds the city.
         $client = Ivr::client($state);
@@ -728,12 +733,16 @@ final class CustomerFlow extends Base
         if ($street === '' || !preg_match('/\d/', $street)) {
             if (Ivr::canRetry($state, 'c_addr_street')) {
                 $state['step'] = 'c_addr_street';
-                return Ivr::say('Please say the street address including the house number.') . "\n"
+                return Ivr::say(self::retryPrefix($state)) . "\n"
                     . self::streetGather($state, 'customer', 'c_addr_street');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'c_addr_street');
+        $confirm = self::sayConfirm($state, 'customer', 'c_addr_street', $input->value, $street);
+        if ($confirm !== null) {
+            return $confirm;
+        }
         $state['data']['addr_street'] = $street;
 
         $state['step'] = 'c_addr_apt';
@@ -743,8 +752,15 @@ final class CustomerFlow extends Base
     private static function addrApt(array &$state, Input $input): string
     {
         $state['flow'] = 'customer';
-        $state['data']['addr_apt'] = $input->isNone() ? '' : Format::cleanUnit($input->value);
+        $apt = $input->isNone() ? '' : Format::cleanUnit($input->value);
         Ivr::clearRetry($state, 'c_addr_apt');
+        if ($apt !== '') {
+            $confirm = self::sayConfirm($state, 'customer', 'c_addr_apt', $input->value, $apt);
+            if ($confirm !== null) {
+                return $confirm;
+            }
+        }
+        $state['data']['addr_apt'] = $apt;
 
         $delivery = self::draftDelivery($state);
         $state['step'] = 'c_addr_confirm';

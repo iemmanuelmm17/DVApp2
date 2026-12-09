@@ -25,6 +25,7 @@ final class QuoteFlow extends Base
         return match ($step) {
             'q_zip' => self::zip($state, $input),
             'q_menu' => self::menu($state, $input),
+            'say_confirm' => self::sayConfirmHandle($state, $input),
             default => self::start($state),
         };
     }
@@ -53,11 +54,15 @@ final class QuoteFlow extends Base
                 if (!empty($state['data']['zip_no_service'])) {
                     return self::zipNoServiceGather($state, 'quote', 'q_zip', 'the main menu');
                 }
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'quote', 'q_zip');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'quote', 'q_zip');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 'q_zip');
+        $confirm = self::sayConfirm($state, 'quote', 'q_zip', $input->value, Format::spell($zip));
+        if ($confirm !== null) {
+            return $confirm;
+        }
 
         $client = Ivr::client($state);
         $zone = $client->getZone($zip);

@@ -42,6 +42,7 @@ final class SignupFlow extends Base
             's_start_pick' => self::startPick($state, $input),
             's_ar' => self::autoRenew($state, $input),
             's_name' => self::name($state, $input),
+            'say_confirm' => self::sayConfirmHandle($state, $input),
             's_street' => self::street($state, $input),
             's_apt' => self::apt($state, $input),
             's_promo' => self::promo($state, $input),
@@ -162,12 +163,21 @@ final class SignupFlow extends Base
                 if (!empty($state['data']['zip_no_service'])) {
                     return self::zipNoServiceGather($state, 'signup', 's_zip', self::zipBackLabel($state));
                 }
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::zipGather($state, 'signup', 's_zip');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::zipGather($state, 'signup', 's_zip');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 's_zip');
+        $fromInput = trim($input->value) !== '';
         unset($state['data']['prefill_zip']);
+        if ($fromInput) {
+            // A prefilled ZIP (carried from a quote) was already confirmed
+            // there; only a fresh spoken answer is re-confirmed here.
+            $confirm = self::sayConfirm($state, 'signup', 's_zip', $value, Format::spell($zip));
+            if ($confirm !== null) {
+                return $confirm;
+            }
+        }
 
         $client = Ivr::client($state);
         $zone = $client->getZone($zip);
@@ -374,11 +384,15 @@ final class SignupFlow extends Base
         if ($name === '') {
             if (Ivr::canRetry($state, 's_name')) {
                 $state['step'] = 's_name';
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::nameGather($state, 'signup', 's_name');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::nameGather($state, 'signup', 's_name');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 's_name');
+        $confirm = self::sayConfirm($state, 'signup', 's_name', $input->value, $name);
+        if ($confirm !== null) {
+            return $confirm;
+        }
         $state['data']['name'] = $name;
 
         $state['step'] = 's_street';
@@ -392,12 +406,16 @@ final class SignupFlow extends Base
         if ($street === '' || !preg_match('/\d/', $street)) {
             if (Ivr::canRetry($state, 's_street')) {
                 $state['step'] = 's_street';
-                return Ivr::say('Please say the street address including the house number.') . "\n"
+                return Ivr::say(self::retryPrefix($state)) . "\n"
                     . self::streetGather($state, 'signup', 's_street');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 's_street');
+        $confirm = self::sayConfirm($state, 'signup', 's_street', $input->value, $street);
+        if ($confirm !== null) {
+            return $confirm;
+        }
         $state['data']['street'] = $street;
 
         $state['step'] = 's_apt';
@@ -409,6 +427,12 @@ final class SignupFlow extends Base
         $state['flow'] = 'signup';
         $apt = $input->isNone() ? '' : Format::cleanUnit($input->value);
         Ivr::clearRetry($state, 's_apt');
+        if ($apt !== '') {
+            $confirm = self::sayConfirm($state, 'signup', 's_apt', $input->value, $apt);
+            if ($confirm !== null) {
+                return $confirm;
+            }
+        }
         $state['data']['apt'] = $apt;
 
         $state['step'] = 's_promo';
@@ -429,11 +453,15 @@ final class SignupFlow extends Base
         if ($code === null || strlen($code) < 2 || in_array($code, ['SKIP', 'NONE', 'NO', 'NOTHING', 'WITHOUT', 'PASS', 'CANCEL'], true)) {
             if (Ivr::canRetry($state, 's_promo')) {
                 $state['step'] = 's_promo';
-                return Ivr::say(Config::script('invalid_input')) . "\n" . self::promoGather($state, 'signup', 's_promo');
+                return Ivr::say(self::retryPrefix($state)) . "\n" . self::promoGather($state, 'signup', 's_promo');
             }
             return Ivr::giveUp($state);
         }
         Ivr::clearRetry($state, 's_promo');
+        $confirm = self::sayConfirm($state, 'signup', 's_promo', $raw, Format::spell($code));
+        if ($confirm !== null) {
+            return $confirm;
+        }
 
         $client = Ivr::client($state);
         $check = $client->getPromo($code, [
