@@ -102,10 +102,12 @@ All menus **re-ask on silence**: an empty Gather result (timeout) repeats
 the question with a short apology and never ends the call. List menus
 offer **press 0** to hear the options again. Step-to-step transitions run
 inside the same XML response, so the caller never sits in a silent gap
-between two prompts. Prompts are spoken as top-level `<Say>` **before**
-the `<Gather>` opens (the gather carries only a short cue like *"Please
-press a key now."*), so keypad presses are not lost while a long prompt
-is still speaking.
+between two prompts. Every prompt ends with a short cue (*"Please press a
+key now."* / *"Please go ahead."*). The prompt `<Say>` placement is
+configurable (*Settings → Gather prompt placement*): **inside the
+gather** (the classic NetSapiens form, default) or **before the
+gather** — choose the latter if the switch drops keypad presses made
+while a prompt is still speaking.
 
 The **Scripts** tab edits every spoken prompt (with `{placeholders}` such
 as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
@@ -156,7 +158,7 @@ as `{company}`, `{amount}`, `{card}`). Clear a box to restore its default.
 ## Development & testing
 
 ```
-php tools/run-tests.php       # 136 end-to-end checks (no server needed)
+php tools/run-tests.php       # 139 end-to-end checks (no server needed)
 php -S 127.0.0.1:8099 tools/mock-api.php   # dev mock of the Dee Voch API
 php -S 127.0.0.1:8080                      # the IVR + portal
 php tools/ivr-sim.php http://127.0.0.1:8080 index.php   # interactive call sim

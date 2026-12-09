@@ -50,7 +50,7 @@ final class Config
         'pick_subscription' => 'Which subscription? {list}',
         'ask_zip' => 'Please say the five digit zip code.',
         'zip_not_served' => 'We\'re sorry, we don\'t deliver to that zip code.',
-        'ask_name' => 'Please say the name.',
+        'ask_name' => 'Please say your name.',
         'ask_street' => 'Please say the street address, including the house number.',
         'ask_apt' => 'Please say the apartment or suite, or say skip if there is none.',
         'ask_promo' => 'If you have a promotion code, say it now, or say skip.',
@@ -93,6 +93,11 @@ final class Config
             // addresses (PII). Turning this on writes them to var/logs
             // for troubleshooting; card data is always redacted.
             'log_speech' => false,
+            // true: the prompt <Say> is nested inside the <Gather>
+            // (classic NetSapiens form). false: the prompt is spoken
+            // before the gather opens - use when the switch drops
+            // keypad presses made while a nested prompt is speaking.
+            'say_inside_gather' => true,
         ],
         'zip_lookup' => [
             'url' => 'https://api.zippopotam.us/us/{zip}',

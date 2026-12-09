@@ -12,7 +12,7 @@ final class Xml
     /** Wrap verbs in a <Response> document and send it. */
     public static function send(string $inner, bool $asResponse = true): string
     {
-        $xml = $asResponse ? "<Response>\n" . $inner . "\n</Response>" : $inner;
+        $xml = $asResponse ? "<Response>" . $inner . "\n</Response>" : $inner;
         if (!headers_sent()) {
             header('Content-Type: text/xml; charset=utf-8');
         }

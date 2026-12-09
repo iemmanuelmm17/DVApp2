@@ -13,7 +13,8 @@
     "url_secret": "",
     "action_base": "",
     "max_retries": 3,
-    "log_speech": false
+    "log_speech": false,
+    "say_inside_gather": true
   },
   "zip_lookup": {
     "url": "https://api.zippopotam.us/us/{zip}"

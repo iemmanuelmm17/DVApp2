@@ -688,19 +688,37 @@ $next = sim_next($xml);
 $xml = step($next, '0');
 ok(stripos(sim_texts($xml), 'For your existing account') !== false, 'signup: press 0 lands on the main menu');
 
-scenario('Prompts are spoken before the gather (input collection)');
+scenario('Gather prompt placement (ivr.say_inside_gather)');
 
-// The menu prompt must be a top-level Say BEFORE the Gather, with only a
-// short cue nested inside: some switches drop keypad presses made while
-// a nested prompt is still speaking.
+// Default (inside): the prompt <Say> is nested inside the <Gather>,
+// followed by the short cue - the classic NetSapiens form.
+Config::set('ivr.say_inside_gather', true);
 $xml = entry('index', ['NmsAni' => '15550009999', 'OrigCallID' => 'call-43']);
 $menuPos = strpos($xml, 'For your existing account');
 $gatherPos = strpos($xml, '<Gather');
-ok($menuPos !== false && $gatherPos !== false && $menuPos < $gatherPos, 'menu prompt is spoken before the gather opens', substr($xml, 0, 300));
-ok(str_contains($xml, 'Please press a key now.'), 'gather carries only a short cue', $xml);
+$endPos = strpos($xml, '</Gather>');
+ok(
+    $menuPos !== false && $gatherPos !== false && $endPos !== false
+        && $gatherPos < $menuPos && $menuPos < $endPos,
+    'default: menu prompt is inside the gather',
+    substr($xml, 0, 320)
+);
+ok(str_contains($xml, 'Please press a key now.'), 'gather carries the short cue');
 ok(str_contains($xml, 'input="dtmf"'), 'menu gather uses DTMF');
 $next = sim_next($xml);
 ok($next['step'] === 'menu', 'menu gather posts back to the menu');
+
+// Alternative (outside): the prompt is a top-level Say before the gather.
+Config::set('ivr.say_inside_gather', false);
+$xml = entry('index', ['NmsAni' => '15550009999', 'OrigCallID' => 'call-44']);
+$menuPos = strpos($xml, 'For your existing account');
+$gatherPos = strpos($xml, '<Gather');
+ok($menuPos !== false && $gatherPos !== false && $menuPos < $gatherPos, 'setting off: menu prompt is spoken before the gather', substr($xml, 0, 320));
+ok(str_contains($xml, 'Please press a key now.'), 'setting off: gather still carries the short cue');
+Config::set('ivr.say_inside_gather', true);
+
+// Both placements keep the cue after the prompt.
+ok(strpos($xml, 'For your existing account') < strpos($xml, 'Please press a key now.'), 'cue always follows the prompt');
 
 /* ------------------------------------------------------------------ */
 

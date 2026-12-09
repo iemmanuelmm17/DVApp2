@@ -113,20 +113,28 @@ final class Ivr
         return Router::dispatch($state, Input::none());
     }
 
-    /** Gather with the prompt spoken before it, and a short cue inside. */
+    /**
+     * Gather with the prompt and a short cue.
+     *
+     * Placement of the prompt <Say> is configurable (ivr.say_inside_gather):
+     * true nests both lines inside the <Gather> (classic NetSapiens form);
+     * false speaks the prompt first and opens the gather with only the cue.
+     */
     public static function gatherPrompt(array $state, string $flow, string $step, array $gatherAttrs, string $prompt): string
     {
         $attrs = array_merge([
             'action' => self::actionUrl($state, $flow, $step),
         ], $gatherAttrs);
 
-        // The prompt is a top-level <Say> and the gather only carries a
-        // short cue: some switches ignore keypad presses made while a
-        // prompt nested inside the Gather is still speaking, so the
-        // listening window should not overlap the narration.
+        // Short cue after the prompt: a quiet moment where a press or a
+        // few words land cleanly.
         $cue = ((string)($gatherAttrs['numDigits'] ?? '')) === '1'
             ? 'Please press a key now.'
             : 'Please go ahead.';
+
+        if (Config::get('ivr.say_inside_gather', true)) {
+            return Xml::gather($attrs, self::say($prompt) . "\n" . self::say($cue));
+        }
         return self::say($prompt) . "\n" . Xml::gather($attrs, self::say($cue));
     }
 
