@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $featureDescriptions = [
-    'verification' => 'Required for any account access. Codes are sent by text first, with email as fallback.',
+    'verification' => 'Required for any account access (review, renew, add a subscription, change address or card). The code channel — email only, or text first with email offered — is chosen in Settings. Callers who cannot verify are transferred to the office.',
     'renewal' => 'Renew ended subscriptions (charges the card after confirmation).',
     'add_subscription' => 'Order additional subscriptions for a verified customer.',
     'update_subscription' => 'Review subscriptions on the account menu.',

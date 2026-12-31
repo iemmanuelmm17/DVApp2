@@ -34,6 +34,19 @@ final class SignupFlow extends Base
     public static function handle(array &$state, Input $input): string
     {
         $step = (string)($state['step'] ?? 's_start');
+
+        // Ordering an extra subscription for an existing customer is an
+        // account action: it needs a verified session, whatever step the
+        // callback claims to be on. New-customer signup (mode 'signup')
+        // never needs a code.
+        if (self::mode($state) === 'customer'
+            && (empty($state['dv_session']) || empty($state['customer_id']))) {
+            $state['flow'] = 'customer';
+            $state['step'] = 'v_start';
+            return Ivr::say('I need to verify who is calling first.')
+                . "\n" . Ivr::goto($state, 'customer', 'v_start');
+        }
+
         return match ($step) {
             's_phone' => self::phone($state, $input),
             's_zip' => self::zip($state, $input),
@@ -126,7 +139,9 @@ final class SignupFlow extends Base
             // verify the caller instead. Send the code right away
             // (POST /verifications) and gather it in the same response.
             $state['verify']['phone'] = $phone;
+            $state['verify']['has_email'] = !empty($lookup['data']['has_email_on_file']);
             $state['verify']['from_signup'] = true;
+            unset($state['verify']['force_channel'], $state['verify']['channel'], $state['verify']['verification_id']);
             return Ivr::say('That phone number already has an account. I need to verify who is calling first.')
                 . "\n" . Ivr::goto($state, 'customer', 'v_send');
         }
@@ -852,6 +867,7 @@ final class SignupFlow extends Base
                 // gather it in the same response.
                 $state['verify']['phone'] = (string)($state['data']['phone'] ?? '');
                 $state['verify']['from_signup'] = true;
+                unset($state['verify']['force_channel'], $state['verify']['channel'], $state['verify']['verification_id']);
                 return Ivr::say('That phone number already has an account. I need to verify who is calling first.')
                     . "\n" . Ivr::goto($state, 'customer', 'v_send');
 

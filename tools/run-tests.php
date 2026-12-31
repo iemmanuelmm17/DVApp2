@@ -247,12 +247,16 @@ ok(str_contains($xml, 's_done'), 'offers account menu');
 
 scenario('Signup with existing phone routes to verification');
 
+// Email codes are the live default (text codes pending approval).
+Config::set('ivr.verify_channel', 'email');
+
 $xml = entry('signup', ['NmsAni' => '19995551234', 'OrigCallID' => 'call-3']);
 $next = sim_next($xml);
 $xml = step($next, '7185550199');
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'already has an account'), 'explains the account exists', $texts);
-ok(str_contains($texts, 'text message'), 'code is sent before it is asked for', $texts);
+ok(str_contains($texts, 'email address on file'), 'email code is sent before it is asked for', $texts);
+ok(!str_contains($texts, 'text message'), 'no text code while the channel setting is email', $texts);
 $next = sim_next($xml);
 ok($next !== null && $next['step'] === 'v_code', 'verification flow gathers the code');
 
@@ -262,11 +266,14 @@ ok($next !== null && $next['step'] === 'v_code', 'verification flow gathers the 
 
 scenario('Customer verification (family phone) + review');
 
+Config::set('ivr.verify_channel', 'email');
+
 $xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-4']);
 $texts = sim_texts($xml);
 ok(str_contains($texts, 'found an account'), 'caller id lookup found', $texts);
-ok(str_contains($texts, 'text message'), 'SMS prioritized', $texts);
-ok(str_contains($texts, '0199'), 'masked number shown', $texts);
+ok(str_contains($texts, 'email address on file'), 'email code sent (live default channel)', $texts);
+ok(str_contains($texts, '***@'), 'masked email shown', $texts);
+ok(!str_contains($texts, 'Yossi Klein'), 'no account details before verification', $texts);
 $next = sim_next($xml);
 ok($next['step'] === 'v_code', 'verification sends code (POST) before gathering it', json_encode($next));
 
@@ -943,6 +950,122 @@ ok(!str_contains($xml, 'input="dtmf"'), 'no gather ever writes input="dtmf"', $x
 
 scenario('Version');
 ok(preg_match('/^\d+\.\d+\.\d+$/', \App\Config::VERSION) === 1, 'Config::VERSION is a version string', \App\Config::VERSION);
+
+/* ------------------------------------------------------------------ */
+/* S15: verification channel setting, gating, office transfer          */
+/* ------------------------------------------------------------------ */
+
+scenario('Verification channel setting, gating and office transfer');
+
+// (a) The setting itself: anything unrecognised falls back to email.
+Config::set('ivr.verify_channel', 'bogus');
+ok(Config::verifyChannel() === Config::VERIFY_EMAIL, 'unknown channel setting falls back to email');
+Config::set('ivr.verify_channel', 'sms');
+ok(Config::verifyChannel() === Config::VERIFY_SMS, 'sms channel selected');
+Config::set('ivr.verify_channel', 'email');
+ok(Config::verifyChannel() === Config::VERIFY_EMAIL, 'email channel selected');
+Config::set('ivr.office_transfer', '+15550001000');
+
+// (b) Email mode (live default): nothing about the account before the code.
+MockApi::reset();
+$xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-v1']);
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'email address on file') && !str_contains($texts, 'text message'), 'email mode: code promised by email, not text', $texts);
+ok(!str_contains($texts, 'Klein') && !str_contains($texts, '1 Year plan'), 'email mode: no account details before verification', $texts);
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_code', 'email mode gathers the code directly');
+$xml = step($next, '123456');
+ok(str_contains(sim_texts($xml), 'Yossi Klein'), 'email mode: correct code verifies', sim_texts($xml));
+
+// (c) SMS mode: told a text is coming, email offered if it does not arrive.
+MockApi::reset();
+Config::set('ivr.verify_channel', 'sms');
+$xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-v2']);
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'text message'), 'sms mode: caller told a code is coming by text', $texts);
+ok(str_contains($texts, 'does not arrive') && str_contains($texts, 'by email instead'), 'sms mode: email offered if the text does not arrive', $texts);
+ok(!str_contains($texts, 'Klein'), 'sms mode: no account details before verification', $texts);
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_sms_menu', 'sms mode waits at the enter/email menu');
+$xml = step($next, '2'); // the text never arrived -> email instead
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'email address on file'), 'sms mode: press 2 sends an email code', $texts);
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_code', 'email fallback gathers the code');
+$xml = step($next, '123456');
+ok(str_contains(sim_texts($xml), 'Rivky Klein'), 'sms mode: email code verifies', sim_texts($xml));
+
+// Press 1 path: the text arrived, enter it.
+MockApi::reset();
+$xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-v3']);
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_sms_menu', 'sms mode (again) at the menu');
+$xml = step($next, '1');
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_code', 'press 1 goes to code entry');
+$xml = step($next, '123456');
+ok(str_contains(sim_texts($xml), 'Yossi Klein'), 'sms mode: text code verifies', sim_texts($xml));
+
+// (d) SMS mode landline: the text cannot be sent, so email fallback speaks up.
+MockApi::reset();
+$xml = entry('customer', ['NmsAni' => '17185550100', 'OrigCallID' => 'call-v4']);
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'did not go through'), 'landline: failed text explained', $texts);
+ok(str_contains($texts, 'email address on file'), 'landline: email code sent instead', $texts);
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_code', 'landline goes straight to code entry');
+$xml = step($next, '123456');
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'c_menu', 'landline caller verified into the account menu');
+Config::set('ivr.verify_channel', 'email');
+
+// (e) Email mode with no email on file: office transfer, and no text behind the setting's back.
+MockApi::reset();
+$xml = entry('customer', ['NmsAni' => '17185550177', 'OrigCallID' => 'call-v5']);
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'email address on file for this account'), 'no-email account: told no email code is possible', $texts);
+ok(str_contains($xml, '<Forward'), 'no-email account: transferred to the office');
+ok(!str_contains($texts, 'text message'), 'no-email account: no text code promised', $texts);
+ok(!sim_hangs_up($xml), 'no-email account: call is transferred, not ended');
+
+// (f) Cannot produce a working code: office transfer after the retries run out.
+MockApi::reset();
+$xml = entry('customer', ['NmsAni' => '17185550199', 'OrigCallID' => 'call-v6']);
+$next = sim_next($xml);
+for ($i = 0; $i < 4 && $next !== null; $i++) {
+    $xml = step($next, '123'); // never a full six digit code
+    $next = sim_next($xml);
+}
+ok(str_contains($xml, '<Forward'), 'unverifiable caller transferred to the office');
+ok(str_contains(sim_texts($xml), 'transfer you to the office'), 'transfer is announced', sim_texts($xml));
+ok(!str_contains(sim_texts($xml), 'Klein'), 'unverifiable caller sees no account details', sim_texts($xml));
+
+// (g) A direct account step with no verified session restarts verification.
+$xml = entry('customer', ['NmsAni' => '15550001900', 'OrigCallID' => 'call-v7']);
+$sid = sim_sid($xml);
+$xml = step(['flow' => 'customer', 'step' => 'c_review', 'sid' => $sid], '1');
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'verify who is calling first'), 'direct account step is gated', $texts);
+ok(!str_contains($texts, '1 Year plan') && !str_contains($texts, 'Klein'), 'gate leaks no account details', $texts);
+$next = sim_next($xml);
+ok($next !== null && $next['step'] === 'v_phone', 'gate restarts verification at the phone question');
+ok(!str_contains($xml, '<Forward'), 'gate offers verification before any transfer');
+
+// (h) New customers never need a code: quotes answer with no verification at all.
+$xml = entry('index', ['NmsAni' => '15550001901', 'OrigCallID' => 'call-v8']);
+$next = sim_next($xml);
+$xml = step($next, '3'); // quotes
+$next = sim_next($xml);
+$xml = step($next, null, '11219');
+$xml = confirm_yes($xml);
+$texts = sim_texts($xml);
+ok(str_contains($texts, 'Boro Park') && str_contains($texts, '6 Months'), 'quote answered without any code', $texts);
+ok(!str_contains($texts, 'six digit code'), 'quote path never asks for a verification code', $texts);
+
+// Restore safe defaults for anything running after this scenario.
+Config::set('ivr.verify_channel', 'email');
+Config::set('ivr.office_transfer', '');
+MockApi::reset();
 
 /* ------------------------------------------------------------------ */
 

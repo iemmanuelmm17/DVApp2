@@ -59,6 +59,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         Config::set('ivr.voice', in_array($_POST['voice'] ?? '', ['male', 'female'], true) ? $_POST['voice'] : 'female');
         Config::set('ivr.language', trim((string)($_POST['language'] ?? 'en-US')));
         Config::set('ivr.office_transfer', preg_replace('/[^0-9+]/', '', (string)($_POST['office_transfer'] ?? '')) ?? '');
+        Config::set('ivr.verify_channel',
+            in_array($_POST['verify_channel'] ?? '', [Config::VERIFY_EMAIL, Config::VERIFY_SMS], true)
+                ? $_POST['verify_channel']
+                : Config::VERIFY_EMAIL);
         Config::set('ivr.caller_id_sessions', ($_POST['caller_id_sessions'] ?? 'off') === 'on');
         Config::set('ivr.url_secret', trim((string)($_POST['url_secret'] ?? '')));
         Config::set('ivr.action_base', trim((string)($_POST['action_base'] ?? '')));
@@ -127,7 +131,7 @@ portal_header('Settings', 'settings');
       </label>
       <label>Office transfer number
         <input type="text" name="office_transfer" value="<?= portal_e((string)Config::get('ivr.office_transfer')) ?>">
-        <small>Where “press 9” and problem calls are forwarded. Leave empty to hide the option.</small>
+        <small>Where “press 9”, problem calls and callers who cannot be verified are forwarded. Leave empty to hide the “press 9” option.</small>
       </label>
       <label>Caller-ID sessions (no code)
         <select name="caller_id_sessions">
@@ -166,6 +170,19 @@ portal_header('Settings', 'settings');
           <option value="outside" <?= !Config::get('ivr.say_inside_gather', true) ? 'selected' : '' ?>>Prompt before the gather</option>
         </select>
         <small>Inside folds every prompt and retry message into the gather, so input is collected while the prompt is still speaking. Choose “before” to play the messages before the gather opens.</small>
+      </label>
+    </div>
+  </details>
+
+  <details class="script-group" open>
+    <summary>Verification codes</summary>
+    <div class="form-grid">
+      <label>Send verification codes by
+        <select name="verify_channel">
+          <option value="email" <?= Config::verifyChannel() === Config::VERIFY_EMAIL ? 'selected' : '' ?>>Email only (live until text codes are approved)</option>
+          <option value="sms" <?= Config::verifyChannel() === Config::VERIFY_SMS ? 'selected' : '' ?>>Text first (SMS), email offered if the text does not arrive</option>
+        </select>
+        <small>Existing accounts always need a successful code before anything is shown or changed; callers who cannot verify are transferred to the office number above. New customers never need a code — ZIP lookup, prices and sign-up stay open. Switch to <strong>Text first</strong> when Dee Voch approves text codes; no code or API change is needed.</small>
       </label>
     </div>
   </details>

@@ -9,6 +9,7 @@
     "voice": "female",
     "language": "en-US",
     "office_transfer": "",
+    "verify_channel": "email",
     "caller_id_sessions": false,
     "url_secret": "",
     "action_base": "",

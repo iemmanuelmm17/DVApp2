@@ -10,7 +10,11 @@ namespace App;
 final class Config
 {
     /** App version shown in the admin portal and README. */
-    public const VERSION = '1.1.0';
+    public const VERSION = '1.2.0';
+
+    /** Verification code channels (ivr.verify_channel, portal Settings). */
+    public const VERIFY_EMAIL = 'email';
+    public const VERIFY_SMS = 'sms';
 
     /**
      * Default gather input mode per script: 'dtmf' (keypad - the
@@ -65,7 +69,13 @@ final class Config
         'verify_lookup_none' => 'I could not find an account for this phone number.',
         'verify_ask_phone' => 'Please say or enter the phone number on the account. Enter it as ten digits.',
         'verify_sending_sms' => 'I will send a six digit code to the phone number on file by text message.',
-        'verify_sending_email' => 'Text message did not go through, so I will send the six digit code to the email address on file.',
+        'verify_sending_email' => 'I will send a six digit code to the email address on file.',
+        'verify_sending_email_fallback' => 'The text message did not go through, so I will send a six digit code to the email address on file instead.',
+        'verify_sms_enter' => 'When the text arrives, press 1 to enter the code.',
+        'verify_sms_email_option' => 'If the text does not arrive, or this phone cannot receive texts, press 2 and I will send the code by email instead.',
+        'verify_sms_office_option' => 'Press 9 to speak to the office.',
+        'verify_no_email' => 'I do not have an email address on file for this account, so I cannot send a code by email.',
+        'verify_could_not' => 'I could not verify who is calling.',
         'verify_code_prompt' => 'Please enter the six digit code we sent you.',
         'verify_code_wrong' => 'That code is not correct.',
         'verify_code_expired' => 'That code has expired. I will send you a new one.',
@@ -112,6 +122,15 @@ final class Config
             'voice' => 'female',
             'language' => 'en-US',
             'office_transfer' => '',
+            // Verification code channel (portal: Settings > Verification codes).
+            // 'email' (default - use on live until the new texting service is
+            // approved for verification codes): codes go to the email address
+            // on file only. 'sms': a text code is sent first, the caller is
+            // told it is coming by text and offered an email code if it does
+            // not arrive (landlines cannot receive texts); a failed text
+            // falls back to email automatically. Flip this one setting when
+            // text codes go live - no code or API change is needed.
+            'verify_channel' => 'email',
             'caller_id_sessions' => false,
             'url_secret' => '',
             'action_base' => '',
@@ -157,7 +176,7 @@ final class Config
 
     /** Human-readable labels for the feature dropdowns in the portal. */
     public const FEATURE_LABELS = [
-        'verification' => 'Caller verification (SMS and email codes)',
+        'verification' => 'Caller verification (codes by email or text - see Settings)',
         'renewal' => 'Subscription renewal',
         'add_subscription' => 'Add subscriptions (order new ones)',
         'update_subscription' => 'Update subscriptions (review and manage)',
@@ -245,6 +264,20 @@ final class Config
     public static function feature(string $name): bool
     {
         return self::get('features.' . $name, 'off') === 'on';
+    }
+
+    /**
+     * Verification code channel: 'email' (email codes only) or 'sms'
+     * (text first, email offered/fallback). Anything unrecognised falls
+     * back to 'email' - the safe live default while text codes are not
+     * yet approved.
+     */
+    public static function verifyChannel(): string
+    {
+        $channel = strtolower(trim((string)self::get('ivr.verify_channel', self::VERIFY_EMAIL)));
+        return in_array($channel, [self::VERIFY_EMAIL, self::VERIFY_SMS], true)
+            ? $channel
+            : self::VERIFY_EMAIL;
     }
 
     /** Spoken script text with {placeholder} substitution. */

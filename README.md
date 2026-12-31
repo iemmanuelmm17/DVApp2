@@ -1,6 +1,6 @@
 # Dee Voch Phone IVR
 
-**Version 1.1.0** (`App\Config::VERSION`, shown in the admin portal footer).
+**Version 1.2.0** (`App\Config::VERSION`, shown in the admin portal footer).
 
 A phone self-service application for Dee Voch subscriptions, built as a
 **NetSapiens Web Responder** in **PHP 8.5**. Callers manage their account
@@ -114,7 +114,7 @@ and direct access answers *"That option is not available right now."*
 
 | Feature | What it does |
 | --- | --- |
-| Caller verification | One-time code by **SMS first**, email fallback (e.g. landlines) — the code is always **sent** (`POST /verifications`) before any check. Sessions cover all family members on the number. |
+| Caller verification | One-time code, channel chosen in **Settings → Verification codes**: **email only** (the default — use on live until the new texting service is approved for verification codes) or **text first**: the caller is told a code is coming by text and offered an email code if it does not arrive (landlines cannot receive texts; a text that cannot be sent falls back to email automatically). The code is always **sent** (`POST /verifications`) before any check. Sessions cover all family members on the number. |
 | Subscription renewal | Quote → confirm exact amount + card → charge (`expected_amount`, idempotent). |
 | Add subscriptions | Order extra subscriptions/gifts for a verified customer. |
 | Update subscriptions | Review subscriptions on the account menu; **press 0** to hear the list again. |
@@ -127,6 +127,12 @@ and direct access answers *"That option is not available right now."*
 | Sign up new customer | Full signup flow (`POST /signups`), quoted total, `expected_total` guard. |
 | Terms and conditions | Read aloud (`GET /terms`). |
 | ZIP lookup | Confirms city/state via **zippopotam.us** (`https://api.zippopotam.us/us/{zip}`) — **enabled by default**, disable in the portal or change the URL in *Settings*. ZIPs outside the delivery zones get the editable *zip not served* script: **press 0** to go back to the menu, or enter another ZIP code. |
+
+When Dee Voch approves text codes on the new texting service, switch
+**Settings → Verification codes** from *Email only* to *Text first* —
+callers are then told a text code is on its way and offered email if it
+does not arrive. Nothing changes in the API or the code; the setting
+applies from the next call step.
 
 All menus **re-ask on silence**: an empty Gather result (timeout) repeats
 the question with a short apology and never ends the call. List menus
@@ -153,6 +159,14 @@ the defaults preset. Clear a box to restore its default.
 ## Safety and privacy rules (enforced in code)
 
 - No account details are ever spoken before the caller is verified.
+  Every existing-account action (review, renew, add a subscription,
+  change address or card, saved cards, auto-renew) requires a
+  successfully verified session — the gate runs in the flow dispatcher,
+  so even a direct step callback cannot skip it. Callers who cannot be
+  verified (no email on file in email mode, codes that cannot be sent
+  or entered) are **transferred to the office**
+  (`ivr.office_transfer`) instead of being hung up on. ZIP lookup,
+  price quotes and new-customer sign-up never require a code.
 - Card numbers and security codes are **never spoken** (only type + last
   four), **never logged**, and **never saved in the clear**: between
   gather steps they are sealed with AES-256-GCM (`CardVault`) and are
@@ -200,7 +214,7 @@ the defaults preset. Clear a box to restore its default.
 ## Development & testing
 
 ```
-php tools/run-tests.php       # 139 end-to-end checks (no server needed)
+php tools/run-tests.php       # 213 end-to-end checks (no server needed)
 php -S 127.0.0.1:8099 tools/mock-api.php   # dev mock of the Dee Voch API
 php -S 127.0.0.1:8080                      # the IVR + portal
 php tools/ivr-sim.php http://127.0.0.1:8080 index.php   # interactive call sim

@@ -8,6 +8,8 @@
  *  - Card 4111 1111 1111 1111 is accepted; every other card is declined
  *    on charges (like the real dev site).
  *  - Phone 718-555-0100 acts as a landline: SMS fails, email fallback works.
+ *  - Phone 718-555-0177 has no email on file (email-only verification
+ *    cannot reach the caller).
  *
  * THIS IS A DEV TOOL ONLY - never deploy it to production.
  */
@@ -101,7 +103,7 @@ final class MockApi
             $recent[] = time();
             $data['code_sends'][$key] = $recent;
 
-            if ($type === 'phone' && $value === '17185550100') {
+            if ($type === 'phone' && $value === '7185550100') {
                 return self::err(502, 'sms_failed', 'The text message could not be sent.');
             }
             if ($type === 'email' && !$accounts[0]['email']) {
@@ -1041,6 +1043,18 @@ final class MockApi
                     'name' => 'Moishe Landline',
                     'phone' => '7185550100',
                     'email' => 'moishe@example.com',
+                    'secondary_phone' => null,
+                    'newsletter' => false,
+                    'cards' => [],
+                    'subscriptions' => [],
+                ],
+                [
+                    // No email on file: email-only verification cannot
+                    // reach this caller, so they go to the office.
+                    'id' => 66,
+                    'name' => 'Ned Noemail',
+                    'phone' => '7185550177',
+                    'email' => null,
                     'secondary_phone' => null,
                     'newsletter' => false,
                     'cards' => [],

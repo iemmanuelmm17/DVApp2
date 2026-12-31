@@ -175,6 +175,28 @@ final class Ivr
         return self::say(Config::script('too_many_retries')) . "\n" . Xml::hangup();
     }
 
+    /**
+     * Transfer the caller to the office (ivr.office_transfer), saying an
+     * optional lead-in line first. Used for callers who cannot be verified
+     * for an existing account: they reach a person instead of being hung
+     * up on. Falls back to a polite goodbye only when no office number is
+     * configured.
+     */
+    public static function transferToOffice(array $state, ?string $extraSay = null): string
+    {
+        $office = trim((string)Config::get('ivr.office_transfer', ''));
+        if ($office === '') {
+            return self::endCall($state, $extraSay);
+        }
+        $out = '';
+        if ($extraSay !== null && trim($extraSay) !== '') {
+            $out .= self::say($extraSay) . "\n";
+        }
+        $out .= self::say(Config::script('transfer_office')) . "\n";
+        $out .= Xml::forward($office);
+        return $out;
+    }
+
     /** Standard goodbye + hangup, closing any API session first. */
     public static function endCall(array $state, ?string $extraSay = null): string
     {

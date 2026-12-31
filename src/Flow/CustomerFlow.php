@@ -1,20 +1,26 @@
 <?php
 /**
- * Existing customer flow: caller verification (SMS code first, email
- * fallback), then account management - review subscriptions, change a
+ * Existing customer flow: caller verification (one-time code by email,
+ * or by text first with an email offer/fallback - ivr.verify_channel in
+ * portal Settings), then account management - review subscriptions, change a
  * delivery address, auto-renew on/off, change the card on a subscription,
  * renew an ended subscription, manage saved cards, order a new
  * subscription, read the terms.
  *
  * Safety rules enforced here:
- *  - No account details are spoken before the caller is verified.
+ *  - No account details are spoken before the caller is verified. Every
+ *    account step (c_*, plus the address say_confirm) is gated in
+ *    handle() on a verified session (dv_session + customer_id), so a
+ *    direct step callback can never review, renew, add a subscription or
+ *    change an address/card unverified. Callers who cannot be verified
+ *    are transferred to the office instead of being hung up on.
  *  - Card numbers and security codes are never spoken, saved or logged -
  *    only the type and last four digits.
  *  - Charges happen only after a clear "press 1" to the exact amount and
  *    card, with a fresh Idempotency-Key per attempt.
  *
  * Steps:
- *   v_start, v_phone, v_send, v_code, v_pick,
+ *   v_start, v_phone, v_send, v_sms_menu, v_code, v_pick,
  *   c_menu, c_review, c_pick,
  *   c_addr_zip, c_addr_street, c_addr_apt, c_addr_confirm, c_addr_save,
  *   c_ar_choose, c_ar_save,
@@ -34,7 +40,6 @@ use App\DeeVochClient;
 use App\Format;
 use App\Input;
 use App\Ivr;
-use App\Xml;
 
 final class CustomerFlow extends Base
 {
@@ -43,10 +48,23 @@ final class CustomerFlow extends Base
     public static function handle(array &$state, Input $input): string
     {
         $step = (string)($state['step'] ?? 'v_start');
+
+        // Hard gate: every existing-account action needs a verified
+        // session. The step name in a callback URL must never let a
+        // caller review, renew, add a subscription or change an
+        // address/card unverified - restart verification instead.
+        if ($step === 'v_pick' && (empty($state['dv_session']) || empty($state['customers']))) {
+            return self::restartVerification($state);
+        }
+        if ((str_starts_with($step, 'c_') || $step === 'say_confirm') && !self::verifiedAccount($state)) {
+            return self::restartVerification($state);
+        }
+
         return match ($step) {
             'v_phone' => self::vPhone($state, $input),
             'v_offer' => self::vOffer($state, $input),
             'v_send' => self::vSend($state),
+            'v_sms_menu' => self::vSmsMenu($state, $input),
             'v_code' => self::vCode($state, $input),
             'v_pick' => self::vPick($state, $input),
             'c_menu' => self::cMenu($state, $input),
@@ -86,6 +104,29 @@ final class CustomerFlow extends Base
     /* Verification                                                      */
     /* ================================================================ */
 
+    /** True only after a successful code check (or trusted caller-ID session). */
+    private static function verifiedAccount(array $state): bool
+    {
+        return !empty($state['dv_session']) && !empty($state['customer_id']);
+    }
+
+    /** Drop any stale account pointers and restart verification from the top. */
+    private static function restartVerification(array &$state): string
+    {
+        unset(
+            $state['customer_id'],
+            $state['customer_name'],
+            $state['dv_session'],
+            $state['verify']['force_channel'],
+            $state['verify']['channel'],
+            $state['verify']['verification_id']
+        );
+        $state['flow'] = 'customer';
+        $state['step'] = 'v_start';
+        return Ivr::say('I need to verify who is calling first.')
+            . "\n" . Ivr::goto($state, 'customer', 'v_start');
+    }
+
     private static function vStart(array &$state): string
     {
         $state['flow'] = 'customer';
@@ -95,6 +136,14 @@ final class CustomerFlow extends Base
             $state['step'] = 'menu';
             return Ivr::sayTo(Config::script('not_available'), Ivr::actionUrl($state, 'main', 'menu'));
         }
+
+        // Fresh verification attempt: forget any channel choice or code
+        // from an earlier attempt in this call.
+        unset(
+            $state['verify']['force_channel'],
+            $state['verify']['channel'],
+            $state['verify']['verification_id']
+        );
 
         $out = Ivr::say(Config::script('verify_intro'));
 
@@ -124,6 +173,7 @@ final class CustomerFlow extends Base
             if (!empty($lookup['data']['is_customer'])) {
                 $state['verify']['phone'] = $ani;
                 $state['verify']['has_email'] = !empty($lookup['data']['has_email_on_file']);
+                unset($state['verify']['force_channel'], $state['verify']['channel'], $state['verify']['verification_id']);
                 $out .= "\n" . Ivr::say(Config::script('verify_lookup_found'));
                 return $out . "\n" . Ivr::goto($state, 'customer', 'v_send');
             }
@@ -143,7 +193,9 @@ final class CustomerFlow extends Base
                 return Ivr::say(Config::script('invalid_input')) . "\n"
                     . self::phoneGather($state, 'customer', 'v_phone', Config::script('verify_ask_phone'));
             }
-            return Ivr::giveUp($state);
+            // Could not take the phone number for verification: the
+            // office can verify the caller by hand.
+            return Ivr::transferToOffice($state, Config::script('verify_could_not'));
         }
         Ivr::clearRetry($state, 'v_phone');
 
@@ -168,6 +220,7 @@ final class CustomerFlow extends Base
 
         $state['verify']['phone'] = $phone;
         $state['verify']['has_email'] = !empty($lookup['data']['has_email_on_file']);
+        unset($state['verify']['force_channel'], $state['verify']['channel'], $state['verify']['verification_id']);
         return Ivr::goto($state, 'customer', 'v_send');
     }
 
@@ -196,10 +249,25 @@ final class CustomerFlow extends Base
             return Ivr::say(Config::script('invalid_input')) . "\n" . Ivr::menuGather($state, 'customer', 'v_offer',
                 'Press 1 to sign up for a new subscription. Press 2 to enter a different phone number. Press 9 to end the call.');
         }
-        return Ivr::giveUp($state);
+        return Ivr::transferToOffice($state, Config::script('verify_could_not'));
     }
 
-    /** Send a code (SMS first, email fallback) and gather it. */
+    /**
+     * Send a one-time code and gather it.
+     *
+     * Channel policy (ivr.verify_channel - portal Settings):
+     *  - email: email codes only (the live setting until the new texting
+     *    service is approved for verification codes). No email on file
+     *    means the caller is transferred to the office - text is never
+     *    used behind the setting's back.
+     *  - sms: text first. The caller is told a code is coming by text and
+     *    offered an email code if it does not arrive (v_sms_menu - this
+     *    is also the landline path). A text the API cannot send at all
+     *    falls back to email automatically.
+     * A channel the caller picked in this call (force_channel) and the
+     * channel of the previous send (resends after expiry) are kept, so a
+     * landline caller stays on email instead of being texted again.
+     */
     private static function vSend(array &$state): string
     {
         $state['flow'] = 'customer';
@@ -214,16 +282,45 @@ final class CustomerFlow extends Base
         }
         $client = Ivr::client($state);
 
-        // Prioritize SMS.
-        $result = $client->startVerification('phone', $phone);
-        $channel = 'sms';
+        // Know whether an email code is even possible for this account
+        // (the signup routes here without a lookup of their own).
+        if (!array_key_exists('has_email', $state['verify'] ?? [])) {
+            $lookup = $client->callersLookup($phone);
+            $state['verify']['has_email'] = !empty($lookup['data']['has_email_on_file']);
+        }
+        $hasEmail = !empty($state['verify']['has_email']);
 
-        $code = $result['error']['code'] ?? '';
-        if (in_array($code, ['sms_failed', 'sms_unavailable'], true)) {
-            if (!empty($state['verify']['has_email'])) {
-                $result = $client->startVerification('email', $phone);
-                $channel = 'email';
+        $policy = Config::verifyChannel();
+        $forced = (string)($state['verify']['force_channel'] ?? '');
+        $previous = (string)($state['verify']['channel'] ?? '');
+        if ($policy === Config::VERIFY_EMAIL) {
+            $wantSms = false;
+        } elseif ($forced !== '') {
+            $wantSms = $forced === Config::VERIFY_SMS;
+        } elseif ($previous === Config::VERIFY_EMAIL) {
+            $wantSms = false;
+        } else {
+            $wantSms = true;
+        }
+
+        $result = null;
+        $channel = Config::VERIFY_EMAIL;
+        $smsFailed = false;
+        if ($wantSms) {
+            $result = $client->startVerification('phone', $phone);
+            $channel = Config::VERIFY_SMS;
+
+            if (in_array($result['error']['code'] ?? '', ['sms_failed', 'sms_unavailable'], true)) {
+                $smsFailed = true;
+                if ($hasEmail) {
+                    $result = $client->startVerification('email', $phone);
+                    $channel = Config::VERIFY_EMAIL;
+                }
             }
+        } elseif (!$hasEmail) {
+            return Ivr::transferToOffice($state, Config::script('verify_no_email'));
+        } else {
+            $result = $client->startVerification('email', $phone);
         }
 
         if (isset($result['error']['code']) && $result['error']['code'] === 'too_many_requests') {
@@ -232,25 +329,18 @@ final class CustomerFlow extends Base
 
         if (!$result['ok'] || !is_array($result['data'] ?? null)) {
             $errCode = $result['error']['code'] ?? '';
+            // The caller cannot be verified this way right now: the
+            // office can verify them by hand instead of ending the call.
             if ($errCode === 'too_many_codes') {
-                $state['flow'] = 'main';
-                $state['step'] = 'menu';
-                return Ivr::sayTo('Too many codes were requested. Please wait 15 minutes and try again.',
-                    Ivr::actionUrl($state, 'main', 'menu'));
+                return Ivr::transferToOffice($state,
+                    'Too many codes were requested. Please wait 15 minutes and try again.');
             }
             if ($errCode === 'customer_not_found') {
-                $state['flow'] = 'main';
-                $state['step'] = 'menu';
-                return Ivr::sayTo(Ivr::errorSpeech($result['error'] ?? [], Config::script('verify_lookup_none')),
-                    Ivr::actionUrl($state, 'main', 'menu'));
+                return Ivr::transferToOffice($state,
+                    Ivr::errorSpeech($result['error'] ?? [], Config::script('verify_lookup_none')));
             }
-            // Could not send at all: offer the office.
-            $office = trim((string)Config::get('ivr.office_transfer', ''));
             $msg = Ivr::errorSpeech($result['error'] ?? [], 'I could not send a code.');
-            if ($office !== '') {
-                return Ivr::say($msg . ' ' . Config::script('transfer_office')) . "\n" . Xml::forward($office);
-            }
-            return Ivr::endCall($state, $msg);
+            return Ivr::transferToOffice($state, $msg);
         }
 
         $state['verify']['verification_id'] = (string)$result['data']['verification_id'];
@@ -258,9 +348,22 @@ final class CustomerFlow extends Base
         $state['verify']['sent_to'] = (string)($result['data']['sent_to'] ?? '');
         unset($state['verify']['attempts']);
 
-        $out = Ivr::say($channel === 'email'
-            ? Config::script('verify_sending_email')
-            : Config::script('verify_sending_sms'));
+        if ($channel === Config::VERIFY_SMS) {
+            // Tell the caller a code is coming by text, then offer the
+            // email route in case it does not arrive (landlines cannot
+            // receive texts at all).
+            $out = Ivr::say(Config::script('verify_sending_sms'));
+            if ($state['verify']['sent_to'] !== '') {
+                $out .= "\n" . Ivr::say('The code goes to ' . $state['verify']['sent_to'] . '.');
+            }
+            $state['step'] = 'v_sms_menu';
+            $out .= "\n" . Ivr::menuGather($state, 'customer', 'v_sms_menu', self::smsMenuPrompt($state));
+            return $out;
+        }
+
+        $out = Ivr::say($smsFailed
+            ? Config::script('verify_sending_email_fallback')
+            : Config::script('verify_sending_email'));
         if ($state['verify']['sent_to'] !== '') {
             $out .= "\n" . Ivr::say('The code goes to ' . $state['verify']['sent_to'] . '.');
         }
@@ -271,6 +374,52 @@ final class CustomerFlow extends Base
             'digitEndTimeout' => '3',
         ], 'Enter the six digit code now.');
         return $out;
+    }
+
+    /** Prompt for the post-text menu: enter the text code, or switch to email. */
+    private static function smsMenuPrompt(array $state): string
+    {
+        $prompt = Config::script('verify_sms_enter');
+        if (!empty($state['verify']['has_email'])) {
+            $prompt .= ' ' . Config::script('verify_sms_email_option');
+        }
+        $prompt .= ' ' . Config::script('verify_sms_office_option');
+        return $prompt;
+    }
+
+    /** After a text code was sent: 1 = enter it, 2 = email instead, 9 = office. */
+    private static function vSmsMenu(array &$state, Input $input): string
+    {
+        $state['flow'] = 'customer';
+        $digit = $input->isNone() ? '' : substr($input->value, -1);
+
+        if ($digit === '1') {
+            Ivr::clearRetry($state, 'v_sms_menu');
+            $state['step'] = 'v_code';
+            return Ivr::say(Config::script('verify_code_prompt')) . "\n"
+                . Ivr::gatherPrompt($state, 'customer', 'v_code', [
+                    'numDigits' => '6',
+                    'timeout' => '10',
+                    'digitEndTimeout' => '3',
+                ], 'Enter the six digit code now.');
+        }
+        if ($digit === '2' && !empty($state['verify']['has_email'])) {
+            // The text did not arrive (or this phone is a landline):
+            // send the code by email instead, and stay on email.
+            Ivr::clearRetry($state, 'v_sms_menu');
+            $state['verify']['force_channel'] = Config::VERIFY_EMAIL;
+            $state['step'] = 'v_send';
+            return Ivr::goto($state, 'customer', 'v_send');
+        }
+        if ($digit === '9') {
+            return Ivr::transferToOffice($state);
+        }
+        if (Ivr::canRetry($state, 'v_sms_menu')) {
+            $state['step'] = 'v_sms_menu';
+            return Ivr::say(Config::script('invalid_input')) . "\n"
+                . Ivr::menuGather($state, 'customer', 'v_sms_menu', self::smsMenuPrompt($state));
+        }
+        return Ivr::transferToOffice($state, Config::script('verify_could_not'));
     }
 
     private static function vCode(array &$state, Input $input): string
@@ -295,7 +444,7 @@ final class CustomerFlow extends Base
                     'digitEndTimeout' => '3',
                 ], Config::script('verify_code_prompt'));
             }
-            return Ivr::giveUp($state);
+            return Ivr::transferToOffice($state, Config::script('verify_could_not'));
         }
         Ivr::clearRetry($state, 'v_code');
 
@@ -307,26 +456,27 @@ final class CustomerFlow extends Base
         }
 
         $errCode = $result['error']['code'] ?? '';
-        if ($errCode === 'wrong_code') {
-            $left = (int)($result['error']['attempts_left'] ?? 0);
+        if ($errCode === 'wrong_code' && (int)($result['error']['attempts_left'] ?? 0) > 0) {
+            $left = (int)$result['error']['attempts_left'];
             $state['step'] = 'v_code';
             $msg = Config::script('verify_code_wrong');
-            if ($left > 0) {
-                $msg .= ' ' . $left . ' ' . ($left === 1 ? 'try' : 'tries') . ' left.';
-            }
+            $msg .= ' ' . $left . ' ' . ($left === 1 ? 'try' : 'tries') . ' left.';
             return Ivr::say($msg) . "\n" . Ivr::gatherPrompt($state, 'customer', 'v_code', [
                     'numDigits' => '6',
                 'timeout' => '10',
                 'digitEndTimeout' => '3',
             ], Config::script('verify_code_prompt'));
         }
-        if (in_array($errCode, ['code_expired', 'not_found', 'invalid_input', 'customer_not_found'], true)) {
+        if (in_array($errCode, ['code_expired', 'wrong_code', 'not_found', 'invalid_input', 'customer_not_found'], true)) {
             // Send a fresh code first (POST /verifications), then gather it.
+            // (wrong_code reaches here only with no tries left.)
             $state['step'] = 'v_send';
             return Ivr::say(Config::script('verify_code_expired')) . "\n" . Ivr::goto($state, 'customer', 'v_send');
         }
         if (!$result['ok'] || !is_array($result['data'] ?? null)) {
-            return Ivr::endCall($state, Ivr::errorSpeech($result['error'] ?? []));
+            // Could not check the code: the office can verify by hand.
+            return Ivr::transferToOffice($state,
+                Ivr::errorSpeech($result['error'] ?? [], Config::script('verify_could_not')));
         }
 
         return self::acceptSession($state, $result['data'], Ivr::say(Config::script('verify_done')));
@@ -372,7 +522,7 @@ final class CustomerFlow extends Base
                 return Ivr::say(Config::script('invalid_input')) . "\n" . Ivr::menuGather($state, 'customer', 'v_pick',
                     implode(' ', $lines));
             }
-            return Ivr::giveUp($state);
+            return Ivr::transferToOffice($state, Config::script('verify_could_not'));
         }
         Ivr::clearRetry($state, 'v_pick');
         $state['customer_id'] = (int)$customers[$index]['id'];
@@ -390,9 +540,7 @@ final class CustomerFlow extends Base
 
         if (empty($state['customer_id']) || empty($state['dv_session'])) {
             // Session lost - verify again (never expose data unverified).
-            // Continue into the verification prompt in-process.
-            return Ivr::say('I need to verify who is calling again.')
-                . "\n" . Ivr::goto($state, 'customer', 'v_start');
+            return self::restartVerification($state);
         }
 
         if ($input->isNone()) {
